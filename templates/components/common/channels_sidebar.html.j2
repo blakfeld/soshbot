@@ -1,0 +1,53 @@
+<div class="sidebar-inner d-flex flex-column h-100">
+    <div class="sidebar-header d-flex align-items-center justify-content-between px-4 py-4">
+        <div class="d-flex align-items-center gap-2 hide-on-collapse">
+            <span class="sidebar-header-icon">
+                <i class="bi bi-sliders"></i>
+            </span>
+            <h4 class="mb-0 fw-bold sidebar-header-text">Channels</h4>
+        </div>
+        <button class="toggle-btn"
+                type="button"
+                data-toggle="sidebar"
+                aria-controls="sidebar"
+                aria-expanded="true"
+                aria-label="Collapse sidebar">
+            <i class="bi bi-chevron-double-left toggle-icon-expanded"></i>
+            <i class="bi bi-chevron-double-right toggle-icon-collapsed"></i>
+        </button>
+    </div>
+
+    <nav class="sidebar-menu flex-grow-1 d-flex flex-column gap-1">
+        <div class="channels-list flex-grow-1">
+            {% for channel in channels %}
+                <a href="{{ channel.url }}"
+                   class="sidebar-link text-decoration-none d-flex align-items-center gap-3{% if channel.active %} active{% endif %}">
+                    <span class="sidebar-icon">
+                        <i class="{{ channel.icon }}"></i>
+                    </span>
+                    <span class="sidebar-label">{{ channel.name|escape }}</span>
+                </a>
+            {% else %}
+                <span class="text-muted small px-4 py-2 d-block">No channels yet</span>
+            {% endfor %}
+        </div>
+
+        <a href="{{ new_channel_url }}"
+           class="sidebar-link new-channel-link text-decoration-none d-flex align-items-center gap-3">
+            <span class="sidebar-icon">
+                <i class="bi bi-plus-lg"></i>
+            </span>
+            <span class="sidebar-label">New Channel</span>
+        </a>
+    </nav>
+
+    <div class="channel-management-section mt-auto px-4 py-3">
+        <a href="{{ manage_channels_url }}"
+           class="sidebar-link text-decoration-none d-flex align-items-center gap-3">
+            <span class="sidebar-icon">
+                <i class="bi bi-gear"></i>
+            </span>
+            <span class="sidebar-label">Manage Channels</span>
+        </a>
+    </div>
+</div>

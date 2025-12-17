@@ -1,0 +1,88 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master, develop ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+
+    - name: Cache Cargo dependencies
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          target/
+        key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+
+    - name: Install npm dependencies
+      run: npm ci
+
+    - name: Run Rust unit tests
+      run: cargo test --all-targets
+      env:
+        DATABASE_URL: sqlite::memory:
+
+    - name: Build server
+      run: cargo build --release --bin server
+      env:
+        DATABASE_URL: sqlite:./test.db
+
+    - name: Start server in background
+      run: |
+        ./target/release/server &
+        echo $! > server.pid
+        # Wait for server to be ready (check every second for up to 60 seconds)
+        echo "Waiting for server to start..."
+        for i in {1..60}; do
+          if curl -f http://localhost:3000 > /dev/null 2>&1; then
+            echo "Server is ready!"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "Server failed to start within 60 seconds"
+        exit 1
+      env:
+        DATABASE_URL: sqlite:./test.db
+        UI_PORT: "3000"
+        UI_LISTEN_ADDR: "0.0.0.0"
+
+    - name: Run Cypress tests
+      run: npm run cypress:run
+      env:
+        CYPRESS_baseUrl: http://localhost:3000
+
+    - name: Stop server
+      if: always()
+      run: |
+        if [ -f server.pid ]; then
+          kill $(cat server.pid) 2>/dev/null || true
+          rm server.pid
+        fi
+        pkill -f "./target/release/server" || true
+        pkill -f "cargo run --bin server" || true
+

@@ -1,0 +1,387 @@
+{% extends "layouts/base.html.j2" %}
+
+{% block title %}New Post{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row">
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h4 class="mb-0">Create New Post</h4>
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#templatePickerModal">
+                            <i class="bi bi-file-earmark-text"></i> Use Template
+                        </button>
+                        <a href="/admin/posts/manage" class="btn btn-sm btn-outline-secondary">
+                            <i class="bi bi-arrow-left"></i> Back
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <form id="post-form" method="POST" action="/admin/posts/new" enctype="multipart/form-data">
+                        <div class="mb-3">
+                            <label for="caption" class="form-label">Caption</label>
+                            <textarea class="form-control" id="caption" name="caption" rows="5" required></textarea>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="media" class="form-label">Media</label>
+                            <div class="d-flex gap-2 mb-2">
+                                <input type="file" class="form-control" id="media" name="media" accept="image/*,video/*">
+                                <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#mediaPickerModal">
+                                    <i class="bi bi-images"></i> Choose from Library
+                                </button>
+                            </div>
+                            <input type="hidden" id="media_asset_id" name="media_asset_id" value="">
+                            <small class="form-text text-muted">
+                                <i class="bi bi-info-circle"></i> Upload a new file or select from your media library. Images will be automatically cropped to Instagram's 4:5 aspect ratio.
+                            </small>
+                            <div id="media-preview" class="mt-2">
+                            </div>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="tags" class="form-label">Tags (comma-separated)</label>
+                            <input type="text" class="form-control" id="tags" name="tags" 
+                                   placeholder="art, drawing, creative">
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="location" class="form-label">Location (optional)</label>
+                            <input type="text" class="form-control" id="location" name="location">
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label class="form-label">Channels</label>
+                            <div class="channel-selection">
+                                {% for channel in available_channels.iter() %}
+                                    <div class="form-check mb-2">
+                                        <input class="form-check-input channel-checkbox" type="checkbox" 
+                                               name="channels[]" value="{{ channel.id }}" id="channel-{{ channel.id }}">
+                                        <label class="form-check-label d-flex align-items-center" for="channel-{{ channel.id }}">
+                                            <i class="{{ channel.icon }} me-2"></i>
+                                            {{ channel.name|escape }}
+                                        </label>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        
+                        <div id="channel-specific-settings" class="mb-3">
+                            <!-- Channel-specific settings will be populated here via JavaScript -->
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label class="form-label">Schedule</label>
+                            <div class="btn-group" role="group">
+                                <input type="radio" class="btn-check" name="schedule_type" id="schedule-now" value="now" checked>
+                                <label class="btn btn-outline-primary" for="schedule-now">Publish Now</label>
+                                
+                                <input type="radio" class="btn-check" name="schedule_type" id="schedule-later" value="later">
+                                <label class="btn btn-outline-primary" for="schedule-later">Schedule</label>
+                                
+                                <input type="radio" class="btn-check" name="schedule_type" id="schedule-queue" value="queue">
+                                <label class="btn btn-outline-primary" for="schedule-queue">Add to Queue</label>
+                            </div>
+                            
+                            <div id="schedule-time-input" class="mt-3" style="display: none;">
+                                <input type="datetime-local" class="form-control" id="schedule_time" name="schedule_time">
+                            </div>
+                        </div>
+                        
+                        <div class="d-flex gap-2">
+                            <a href="/admin/posts/manage" class="btn btn-secondary">Cancel</a>
+                            <button type="submit" name="action" value="save_draft" class="btn btn-outline-secondary">Save Draft</button>
+                            <button type="submit" name="action" value="schedule" class="btn btn-primary">Create Post</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <div class="col-lg-4">
+            <div class="card">
+                <div class="card-header">
+                    <h5 class="mb-0">Preview</h5>
+                </div>
+                <div class="card-body">
+                    <div id="post-preview">
+                        <div class="text-center text-muted">
+                            Preview will appear here
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Show/hide schedule time input
+    document.querySelectorAll('input[name="schedule_type"]').forEach(radio => {
+        radio.addEventListener('change', function() {
+            const scheduleTimeInput = document.getElementById('schedule-time-input');
+            if (this.value === 'later') {
+                scheduleTimeInput.style.display = 'block';
+            } else {
+                scheduleTimeInput.style.display = 'none';
+            }
+        });
+    });
+    
+    // Handle channel-specific settings
+    document.querySelectorAll('.channel-checkbox').forEach(checkbox => {
+        checkbox.addEventListener('change', function() {
+            updateChannelSpecificSettings();
+        });
+    });
+    
+    function updateChannelSpecificSettings() {
+        const container = document.getElementById('channel-specific-settings');
+        const checkedChannels = Array.from(document.querySelectorAll('.channel-checkbox:checked'));
+        
+        container.innerHTML = '';
+        
+        checkedChannels.forEach(checkbox => {
+            const channelId = checkbox.value;
+            const channelName = checkbox.nextElementSibling.textContent.trim();
+            
+            // Add channel-specific fields based on channel type
+            const div = document.createElement('div');
+            div.className = 'mb-3 border p-3 rounded';
+            div.innerHTML = `
+                <h6>${channelName}</h6>
+                <div class="mb-2">
+                    <label class="form-label small">Instagram Tags (comma-separated)</label>
+                    <input type="text" class="form-control form-control-sm" 
+                           name="channel_${channelId}_tags" 
+                           placeholder="#art #drawing">
+                </div>
+            `;
+            container.appendChild(div);
+        });
+    }
+    
+    function removeMedia() {
+        document.getElementById('media').value = '';
+        document.getElementById('media_asset_id').value = '';
+        const previewContainer = document.getElementById('media-preview');
+        if (previewContainer) {
+            previewContainer.innerHTML = '';
+        }
+    }
+    
+    // Handle media library selection
+    function selectMediaFromLibrary(assetId, filePath, thumbnailPath) {
+        // Clear file input
+        document.getElementById('media').value = '';
+        // Set media asset ID
+        document.getElementById('media_asset_id').value = assetId;
+        
+        // Show preview
+        const previewContainer = document.getElementById('media-preview');
+        const imgSrc = thumbnailPath || filePath;
+        previewContainer.innerHTML = `
+            <div class="position-relative d-inline-block">
+                <img src="${imgSrc}" alt="Selected media" style="max-width: 200px; max-height: 200px; object-fit: cover;" class="img-thumbnail">
+                <button type="button" class="btn btn-sm btn-danger position-absolute top-0 end-0 m-1" onclick="removeMedia()">
+                    <i class="bi bi-x"></i>
+                </button>
+            </div>
+        `;
+        
+        // Close modal
+        const modal = bootstrap.Modal.getInstance(document.getElementById('mediaPickerModal'));
+        if (modal) {
+            modal.hide();
+        }
+    }
+    
+    // Load media library when modal opens
+    document.getElementById('mediaPickerModal')?.addEventListener('show.bs.modal', function() {
+        loadMediaLibrary();
+    });
+    
+    function loadMediaLibrary() {
+        fetch('/admin/media?limit=20')
+            .then(response => response.text())
+            .then(html => {
+                // Parse the HTML to extract media assets
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, 'text/html');
+                const mediaGrid = doc.querySelector('.row.g-3');
+                const container = document.getElementById('media-library-grid');
+                if (container && mediaGrid) {
+                    container.innerHTML = mediaGrid.innerHTML;
+                    // Update all select buttons to use our function
+                    container.querySelectorAll('button[data-asset-id]').forEach(btn => {
+                        btn.onclick = function() {
+                            const assetId = this.getAttribute('data-asset-id');
+                            const filePath = this.getAttribute('data-file-path');
+                            const thumbPath = this.getAttribute('data-thumb-path') || filePath;
+                            selectMediaFromLibrary(assetId, filePath, thumbPath);
+                        };
+                    });
+                }
+            })
+            .catch(err => {
+                console.error('Failed to load media library:', err);
+                document.getElementById('media-library-grid').innerHTML = 
+                    '<div class="col-12 text-center text-muted">Failed to load media library</div>';
+            });
+    }
+</script>
+
+<!-- Media Picker Modal -->
+<div class="modal fade" id="mediaPickerModal" tabindex="-1" aria-labelledby="mediaPickerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="mediaPickerModalLabel">Select from Media Library</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="media-library-grid" class="row g-3">
+                    <div class="col-12 text-center">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <a href="/admin/media" class="btn btn-outline-primary" target="_blank">
+                    <i class="bi bi-upload"></i> Upload New Media
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Template Picker Modal -->
+<div class="modal fade" id="templatePickerModal" tabindex="-1" aria-labelledby="templatePickerModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="templatePickerModalLabel">Choose a Template</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div id="templates-loading" class="text-center py-3">
+                    <div class="spinner-border" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                </div>
+                <div id="templates-list" style="display: none;">
+                    <!-- Templates will be loaded here via JavaScript -->
+                </div>
+                <div id="templates-empty" style="display: none;" class="text-center py-5">
+                    <p class="text-muted">No templates available. <a href="/admin/templates/new">Create your first template</a></p>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <a href="/admin/templates/new" class="btn btn-outline-primary" target="_blank">
+                    <i class="bi bi-plus-lg"></i> Create New Template
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="/static/scripts/image-cropper.js"></script>
+<script>
+    // Load templates when modal is shown
+    const templateModal = document.getElementById('templatePickerModal');
+    if (templateModal) {
+        templateModal.addEventListener('show.bs.modal', function() {
+            loadTemplates();
+        });
+    }
+    
+    async function loadTemplates() {
+        const loadingDiv = document.getElementById('templates-loading');
+        const listDiv = document.getElementById('templates-list');
+        const emptyDiv = document.getElementById('templates-empty');
+        
+        loadingDiv.style.display = 'block';
+        listDiv.style.display = 'none';
+        emptyDiv.style.display = 'none';
+        
+        try {
+            // Fetch templates from API (we'll need to create this endpoint)
+            // For now, redirect to templates page and let user select
+            // In the future, we can add a JSON API endpoint
+            const response = await fetch('/admin/templates');
+            if (response.ok) {
+                // Parse HTML response to extract templates
+                const html = await response.text();
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, 'text/html');
+                const templateRows = doc.querySelectorAll('table tbody tr');
+                
+                if (templateRows.length > 0) {
+                    let html = '<div class="list-group">';
+                    templateRows.forEach(row => {
+                        const nameCell = row.querySelector('td:first-child strong');
+                        const captionCell = row.querySelector('td:nth-child(3)');
+                        const useForm = row.querySelector('form[action*="/use"]');
+                        
+                        if (nameCell && useForm) {
+                            const templateName = nameCell.textContent.trim();
+                            const captionPreview = captionCell ? captionCell.textContent.trim() : '';
+                            const useUrl = useForm.action;
+                            
+                            html += `
+                                <a href="${useUrl}" class="list-group-item list-group-item-action" onclick="event.preventDefault(); useTemplate('${useUrl}'); return false;">
+                                    <div class="d-flex w-100 justify-content-between">
+                                        <h6 class="mb-1">${escapeHtml(templateName)}</h6>
+                                    </div>
+                                    <p class="mb-1 text-muted small">${escapeHtml(captionPreview)}</p>
+                                </a>
+                            `;
+                        }
+                    });
+                    html += '</div>';
+                    listDiv.innerHTML = html;
+                    listDiv.style.display = 'block';
+                } else {
+                    emptyDiv.style.display = 'block';
+                }
+            }
+        } catch (error) {
+            console.error('Failed to load templates:', error);
+            emptyDiv.innerHTML = '<p class="text-danger">Failed to load templates. <a href="/admin/templates">View all templates</a></p>';
+            emptyDiv.style.display = 'block';
+        } finally {
+            loadingDiv.style.display = 'none';
+        }
+    }
+    
+    function useTemplate(url) {
+        // Submit form to use template
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = url;
+        document.body.appendChild(form);
+        form.submit();
+    }
+    
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+    
+    // Check if we have a template_id in query params and apply it
+    const urlParams = new URLSearchParams(window.location.search);
+    const templateId = urlParams.get('template_id');
+    if (templateId) {
+        // Apply template automatically
+        useTemplate(`/admin/templates/${templateId}/use`);
+    }
+</script>
+{% endblock %}
+

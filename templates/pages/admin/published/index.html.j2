@@ -1,0 +1,182 @@
+{% extends "layouts/base.html.j2" %}
+
+{% block title %}Published Posts{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h4 class="mb-0">Publishing Statistics</h4>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-2">
+                            <div class="text-center">
+                                <h3 class="text-primary">{{ stats.total_published }}</h3>
+                                <p class="text-muted mb-0">Total Published</p>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="text-center">
+                                <h3 class="text-success">{{ stats.successful }}</h3>
+                                <p class="text-muted mb-0">Successful</p>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="text-center">
+                                <h3 class="text-danger">{{ stats.failed }}</h3>
+                                <p class="text-muted mb-0">Failed</p>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="text-center">
+                                <h3 class="text-info">{{ stats.today }}</h3>
+                                <p class="text-muted mb-0">Today</p>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="text-center">
+                                <h3 class="text-info">{{ stats.this_week }}</h3>
+                                <p class="text-muted mb-0">This Week</p>
+                            </div>
+                        </div>
+                        <div class="col-md-2">
+                            <div class="text-center">
+                                <h3 class="text-info">{{ stats.this_month }}</h3>
+                                <p class="text-muted mb-0">This Month</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h4 class="mb-0">Published Posts History</h4>
+                    <div class="btn-group" role="group">
+                        <a href="/admin/published" class="btn btn-sm btn-outline-secondary {% if current_status_filter.is_none() %}active{% endif %}">
+                            All
+                        </a>
+                        <a href="/admin/published?status=success" class="btn btn-sm btn-outline-success">
+                            Successful
+                        </a>
+                        <a href="/admin/published?status=failed" class="btn btn-sm btn-outline-danger">
+                            Failed
+                        </a>
+                    </div>
+                </div>
+                <div class="card-body">
+                    {% if !published_posts.is_empty() %}
+                        <div class="table-responsive">
+                            <table class="table table-hover">
+                                <thead>
+                                    <tr>
+                                        <th>Published At</th>
+                                        <th>Post</th>
+                                        <th>Channel</th>
+                                        <th>Status</th>
+                                        <th>Error</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for pub_post in published_posts %}
+                                        <tr>
+                                            <td>
+                                                <small class="text-muted">
+                                                    {{ pub_post.published_at_formatted|escape }}
+                                                </small>
+                                            </td>
+                                            <td>
+                                                {% if let Some(caption) = pub_post.post_caption %}
+                                                    <div class="d-flex align-items-center">
+                                                        {% if let Some(media_url) = pub_post.post_media_url %}
+                                                            <img src="{{ media_url|escape }}" alt="Post media" class="img-thumbnail me-2" style="max-width: 50px; max-height: 50px;">
+                                                        {% endif %}
+                                                        <div>
+                                                            {% if caption.len() > 50 %}
+                                                                {{ caption[..50]|escape }}...
+                                                            {% else %}
+                                                                {{ caption|escape }}
+                                                            {% endif %}
+                                                        </div>
+                                                    </div>
+                                                {% else %}
+                                                    <span class="text-muted">Post deleted</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                <span class="badge bg-primary">
+                                                    <i class="bi bi-instagram"></i> {{ pub_post.channel_name|escape }}
+                                                </span>
+                                            </td>
+                                            <td>
+                                                {% if pub_post.status == "success" %}
+                                                    <span class="badge bg-success">
+                                                        <i class="bi bi-check-circle"></i> Success
+                                                    </span>
+                                                {% elif pub_post.status == "failed" %}
+                                                    <span class="badge bg-danger">
+                                                        <i class="bi bi-x-circle"></i> Failed
+                                                    </span>
+                                                    {% if pub_post.retry_count > 0 %}
+                                                        <br><small class="text-muted">Retries: {{ pub_post.retry_count }}/{{ pub_post.max_retries }}</small>
+                                                    {% endif %}
+                                                    {% if let Some(next_retry) = pub_post.next_retry_at_formatted %}
+                                                        <br><small class="text-muted">Next retry: {{ next_retry|escape }}</small>
+                                                    {% endif %}
+                                                {% else %}
+                                                    <span class="badge bg-warning">{{ pub_post.status|escape }}</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if let Some(error_msg) = pub_post.error_message %}
+                                                    <small class="text-danger" title="{{ error_msg|escape }}">
+                                                        {% if error_msg.len() > 50 %}
+                                                            {{ error_msg[..50]|escape }}...
+                                                        {% else %}
+                                                            {{ error_msg|escape }}
+                                                        {% endif %}
+                                                    </small>
+                                                {% else %}
+                                                    <span class="text-muted">—</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                <div class="btn-group" role="group">
+                                                    <a href="/admin/posts/{{ pub_post.post_id|escape }}/edit" class="btn btn-sm btn-outline-primary">
+                                                        <i class="bi bi-eye"></i> View
+                                                    </a>
+                                                    {% if pub_post.status == "failed" && pub_post.retry_count < pub_post.max_retries %}
+                                                        <form method="POST" action="/admin/published/{{ pub_post.id|escape }}/retry" style="display: inline;">
+                                                            <button type="submit" class="btn btn-sm btn-outline-warning" onclick="return confirm('Retry publishing this post?');">
+                                                                <i class="bi bi-arrow-clockwise"></i> Retry
+                                                            </button>
+                                                        </form>
+                                                    {% endif %}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <div class="text-center py-5">
+                            <p class="text-muted">No published posts yet. Posts will appear here after they are published.</p>
+                            <a href="/admin/posts/new" class="btn btn-primary">Create a Post</a>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

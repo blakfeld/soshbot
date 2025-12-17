@@ -1,0 +1,6 @@
+# sqlx configuration file
+# SQLite connection string - adjust the path as needed
+
+[database]
+url = "sqlite:./soshbot.db"
+

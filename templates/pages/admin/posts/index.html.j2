@@ -1,0 +1,328 @@
+{% extends "layouts/base.html.j2" %}
+
+{% block title %}Manage Posts{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row">
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h4 class="mb-0">Manage Posts</h4>
+                    <a href="/admin/posts/new" class="btn btn-primary">
+                        <i class="bi bi-plus-lg"></i> New Post
+                    </a>
+                </div>
+                <div class="card-body">
+                    {% if !all_posts.is_empty() %}
+                        <!-- Bulk Actions Toolbar -->
+                        <div id="bulk-actions-toolbar" class="bulk-actions-toolbar mb-3" style="display: none;">
+                            <div class="d-flex align-items-center gap-3 p-3 bg-light rounded border">
+                                <span id="selected-count" class="fw-bold">0 posts selected</span>
+                                <div class="btn-group">
+                                    <button type="button" class="btn btn-sm btn-secondary dropdown-toggle" 
+                                            data-bs-toggle="dropdown" aria-expanded="false">
+                                        Bulk Actions
+                                    </button>
+                                    <ul class="dropdown-menu">
+                                        <li><a class="dropdown-item" href="#" onclick="bulkDelete(); return false;">Delete Selected</a></li>
+                                        <li><a class="dropdown-item" href="#" onclick="showBulkStatusModal(); return false;">Change Status</a></li>
+                                        <li><a class="dropdown-item" href="#" onclick="showBulkScheduleModal(); return false;">Schedule</a></li>
+                                    </ul>
+                                </div>
+                                <button type="button" class="btn btn-sm btn-link" onclick="clearSelection(); return false;">Clear Selection</button>
+                            </div>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-hover">
+                                <thead>
+                                    <tr>
+                                        <th style="width: 40px;">
+                                            <input type="checkbox" id="select-all-posts" onchange="toggleSelectAll()">
+                                        </th>
+                                        <th>Caption</th>
+                                        <th>Channels</th>
+                                        <th>Scheduled</th>
+                                        <th>Status</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for post_display in all_posts %}
+                                        <tr>
+                                            <td>
+                                                <input type="checkbox" 
+                                                       class="post-checkbox" 
+                                                       name="post_ids[]" 
+                                                       value="{{ post_display.post.id|escape }}"
+                                                       onchange="updateBulkActionsToolbar()">
+                                            </td>
+                                            <td>
+                                                <div class="d-flex align-items-center">
+                                                    {% if post_display.post.media_url.is_some() %}
+                                                        <img src="{{ post_display.post.media_url.as_ref().unwrap()|escape }}" alt="Post media" class="img-thumbnail me-2" style="max-width: 50px; max-height: 50px;">
+                                                    {% endif %}
+                                                    <div>
+                                                        <div class="fw-bold">
+                                                            {% if post_display.post.caption.len() > 50 %}
+                                                                {{ post_display.post.caption[..50]|escape }}...
+                                                            {% else %}
+                                                                {{ post_display.post.caption|escape }}
+                                                            {% endif %}
+                                                        </div>
+                                                        <small class="text-muted">{{ post_display.post.tags|join(", ")|escape }}</small>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td>
+                                                {% for channel in post_display.channels.iter() %}
+                                                    <span class="badge bg-primary me-1">
+                                                        <i class="{{ channel.icon }}"></i> {{ channel.name|escape }}
+                                                    </span>
+                                                {% endfor %}
+                                            </td>
+                                            <td>
+                                                {% if post_display.scheduled_time.is_some() %}
+                                                    <span>{{ post_display.scheduled_time.unwrap() }}</span>
+                                                {% else %}
+                                                    <span class="text-muted">Not scheduled</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if post_display.post.status.as_str() == "scheduled" %}
+                                                    <span class="badge bg-primary">Scheduled</span>
+                                                {% elif post_display.post.status.as_str() == "published" %}
+                                                    <span class="badge bg-success">Published</span>
+                                                {% else %}
+                                                    <span class="badge bg-warning">Draft</span>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                <div class="btn-group" role="group">
+                                                    <a href="/admin/posts/{{ post_display.post.id|escape }}/edit" class="btn btn-sm btn-outline-primary">
+                                                        <i class="bi bi-pencil"></i> Edit
+                                                    </a>
+                                                    <button type="button" 
+                                                            class="btn btn-sm btn-outline-danger" 
+                                                            onclick="deletePost('{{ post_display.post.id|escape }}')">
+                                                        <i class="bi bi-trash"></i> Delete
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    {% else %}
+                        <div class="text-center py-5">
+                            <p class="text-muted">No posts yet. <a href="/admin/posts/new">Create your first post</a></p>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Bulk Status Modal -->
+<div class="modal fade" id="bulkStatusModal" tabindex="-1" aria-labelledby="bulkStatusModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="bulkStatusModalLabel">Change Status</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST" action="/admin/posts/bulk/status" id="bulk-status-form">
+                <div class="modal-body">
+                    <p id="bulk-status-count-text">Change status for <strong id="bulk-status-count">0</strong> posts</p>
+                    <div class="mb-3">
+                        <label class="form-label">New Status</label>
+                        <select name="status" class="form-select" required>
+                            <option value="draft">Draft</option>
+                            <option value="scheduled">Scheduled</option>
+                            <option value="published">Published</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Update Status</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Bulk Schedule Modal -->
+<div class="modal fade" id="bulkScheduleModal" tabindex="-1" aria-labelledby="bulkScheduleModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="bulkScheduleModalLabel">Schedule Posts</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form method="POST" action="/admin/posts/bulk/schedule" id="bulk-schedule-form">
+                <div class="modal-body">
+                    <p id="bulk-schedule-count-text">Schedule <strong id="bulk-schedule-count">0</strong> posts</p>
+                    <div class="mb-3">
+                        <label class="form-label">Schedule Time</label>
+                        <input type="datetime-local" name="schedule_time" class="form-control" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Schedule</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+// Track selected posts
+let selectedPostIds = new Set();
+
+// Select All checkbox handler
+function toggleSelectAll() {
+    const selectAll = document.getElementById('select-all-posts');
+    const checkboxes = document.querySelectorAll('.post-checkbox');
+    const isChecked = selectAll.checked;
+    
+    checkboxes.forEach(checkbox => {
+        checkbox.checked = isChecked;
+        if (isChecked) {
+            selectedPostIds.add(checkbox.value);
+        } else {
+            selectedPostIds.delete(checkbox.value);
+        }
+    });
+    
+    updateBulkActionsToolbar();
+}
+
+// Individual checkbox handler
+document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('.post-checkbox').forEach(checkbox => {
+        checkbox.addEventListener('change', function() {
+            if (this.checked) {
+                selectedPostIds.add(this.value);
+            } else {
+                selectedPostIds.delete(this.value);
+                document.getElementById('select-all-posts').checked = false;
+            }
+            updateBulkActionsToolbar();
+        });
+    });
+});
+
+// Update toolbar visibility
+function updateBulkActionsToolbar() {
+    const toolbar = document.getElementById('bulk-actions-toolbar');
+    const countSpan = document.getElementById('selected-count');
+    const count = selectedPostIds.size;
+    
+    if (count > 0) {
+        toolbar.style.display = 'block';
+        countSpan.textContent = `${count} post${count !== 1 ? 's' : ''} selected`;
+    } else {
+        toolbar.style.display = 'none';
+    }
+}
+
+// Clear selection
+function clearSelection() {
+    selectedPostIds.clear();
+    document.querySelectorAll('.post-checkbox').forEach(cb => cb.checked = false);
+    document.getElementById('select-all-posts').checked = false;
+    updateBulkActionsToolbar();
+}
+
+// Bulk delete
+function bulkDelete() {
+    const postIds = Array.from(selectedPostIds);
+    if (postIds.length === 0) return;
+    
+    if (!confirm(`Are you sure you want to delete ${postIds.length} post(s)? This action cannot be undone.`)) {
+        return;
+    }
+    
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = '/admin/posts/bulk/delete';
+    
+    postIds.forEach(id => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'post_ids[]';
+        input.value = id;
+        form.appendChild(input);
+    });
+    
+    document.body.appendChild(form);
+    form.submit();
+}
+
+// Bulk status update
+function showBulkStatusModal() {
+    const count = selectedPostIds.size;
+    if (count === 0) return;
+    
+    document.getElementById('bulk-status-count').textContent = count;
+    document.getElementById('bulk-status-count-text').textContent = `Change status for ${count} post${count !== 1 ? 's' : ''}`;
+    
+    // Add selected post IDs to form
+    const form = document.getElementById('bulk-status-form');
+    // Remove any existing hidden inputs
+    form.querySelectorAll('input[name="post_ids[]"]').forEach(input => input.remove());
+    
+    selectedPostIds.forEach(id => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'post_ids[]';
+        input.value = id;
+        form.appendChild(input);
+    });
+    
+    const modal = new bootstrap.Modal(document.getElementById('bulkStatusModal'));
+    modal.show();
+}
+
+// Bulk schedule
+function showBulkScheduleModal() {
+    const count = selectedPostIds.size;
+    if (count === 0) return;
+    
+    document.getElementById('bulk-schedule-count').textContent = count;
+    document.getElementById('bulk-schedule-count-text').textContent = `Schedule ${count} post${count !== 1 ? 's' : ''}`;
+    
+    // Add selected post IDs to form
+    const form = document.getElementById('bulk-schedule-form');
+    // Remove any existing hidden inputs
+    form.querySelectorAll('input[name="post_ids[]"]').forEach(input => input.remove());
+    
+    selectedPostIds.forEach(id => {
+        const input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'post_ids[]';
+        input.value = id;
+        form.appendChild(input);
+    });
+    
+    const modal = new bootstrap.Modal(document.getElementById('bulkScheduleModal'));
+    modal.show();
+}
+
+// Single post delete (existing function)
+function deletePost(postId) {
+    if (confirm('Are you sure you want to delete this post? This action cannot be undone.')) {
+        const form = document.createElement('form');
+        form.method = 'POST';
+        form.action = `/admin/posts/${postId}/delete`;
+        document.body.appendChild(form);
+        form.submit();
+    }
+}
+</script>
+{% endblock %}
+

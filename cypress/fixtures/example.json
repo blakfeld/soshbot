@@ -1,0 +1,24 @@
+{
+  "testUser": {
+    "email": "test@example.com",
+    "password": "password123",
+    "name": "Test User"
+  },
+  "newUser": {
+    "email": "newuser@example.com",
+    "password": "newpassword123",
+    "name": "New Test User"
+  },
+  "testChannel": {
+    "name": "Test Instagram Channel",
+    "type": "Instagram",
+    "access_token": "test_access_token_123",
+    "user_ig_id": "test_user_id_123"
+  },
+  "testPost": {
+    "caption": "This is a test post caption for Cypress testing",
+    "tags": "test, cypress, automation",
+    "location": "Test Location"
+  }
+}
+

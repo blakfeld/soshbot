@@ -1,0 +1,54 @@
+<div class="post-card card mb-3">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start mb-3">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                {% for channel in post.channels %}
+                    <span class="badge bg-primary">{{ channel.name|escape }}</span>
+                {% endfor %}
+            </div>
+            <div class="dropdown">
+                <button class="btn btn-sm btn-link text-muted" type="button" data-bs-toggle="dropdown">
+                    <i class="bi bi-three-dots-vertical"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="/admin/posts/{{ post.post.id }}/edit">Edit</a></li>
+                    <li><a class="dropdown-item text-danger" href="#" onclick="event.preventDefault(); deletePost('{{ post.post.id|escape }}'); return false;">Delete</a></li>
+                </ul>
+            </div>
+        </div>
+        
+        {% if post.post.media_url.is_some() %}
+            <div class="post-media mb-3">
+                <img src="{{ post.post.media_url.as_ref().unwrap()|escape }}" alt="Post media" class="img-fluid rounded" style="max-height: 400px; object-fit: contain;">
+            </div>
+        {% endif %}
+        
+        <div class="post-content">
+            <p class="mb-2">{{ post.post.caption|escape }}</p>
+            
+            {% if !post.post.tags.is_empty() %}
+                <div class="post-tags mb-2">
+                    {% for tag in post.post.tags.iter() %}
+                        <span class="badge bg-secondary me-1">#{{ tag|escape }}</span>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        </div>
+        
+        <div class="post-meta d-flex justify-content-between align-items-center text-muted small mt-3">
+            <span>
+                {% if post.scheduled_time.is_some() %}
+                    Scheduled for {{ post.scheduled_time.unwrap() }}
+                {% else %}
+                    Created {{ post.post.created_at }}
+                {% endif %}
+            </span>
+            <div class="post-actions">
+                {% if post.scheduled_time.is_some() %}
+                    <a href="/admin/posts/{{ post.post.id }}/publish" class="btn btn-sm btn-primary">Publish Now</a>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+

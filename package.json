@@ -1,0 +1,14 @@
+{
+  "name": "social-media-manager",
+  "version": "0.1.0",
+  "description": "Social Media Manager - Cypress E2E Tests",
+  "scripts": {
+    "cypress:open": "cypress open",
+    "cypress:run": "cypress run",
+    "test": "cypress run"
+  },
+  "devDependencies": {
+    "cypress": "^13.7.0"
+  }
+}
+

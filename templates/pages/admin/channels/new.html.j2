@@ -1,0 +1,53 @@
+{% extends "layouts/base.html.j2" %}
+
+{% block title %}New Channel{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row">
+        <div class="col-lg-8">
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h4 class="mb-0">Create New Channel</h4>
+                    <a href="/admin/channels/manage" class="btn btn-sm btn-outline-secondary">
+                        <i class="bi bi-arrow-left"></i> Back
+                    </a>
+                </div>
+                <div class="card-body">
+                    <form method="POST" action="/admin/channels/new">
+                        <div class="mb-3">
+                            <label for="name" class="form-label">Channel Name</label>
+                            <input type="text" class="form-control" id="name" name="name" required>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="channel_type" class="form-label">Channel Type</label>
+                            <select class="form-select" id="channel_type" name="channel_type" required>
+                                <option value="Instagram">Instagram</option>
+                            </select>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="access_token" class="form-label">Access Token</label>
+                            <input type="text" class="form-control" id="access_token" name="access_token" placeholder="Instagram access token">
+                            <small class="form-text text-muted">Required for Instagram channels</small>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <label for="user_ig_id" class="form-label">Instagram User ID</label>
+                            <input type="text" class="form-control" id="user_ig_id" name="user_ig_id" placeholder="Instagram user ID">
+                            <small class="form-text text-muted">Required for Instagram channels</small>
+                        </div>
+                        
+                        <div class="d-flex gap-2">
+                            <a href="/admin/channels/manage" class="btn btn-secondary">Cancel</a>
+                            <button type="submit" class="btn btn-primary">Create Channel</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

@@ -1,0 +1,27 @@
+<nav class="navbar navbar-expand-lg">
+    <div class="container-fluid">
+        <a class="navbar-brand mb-0 h1" href="/admin">SoshBot</a>
+        
+        <div class="navbar-nav ms-auto flex-row gap-3">
+            <a class="nav-link" href="/admin">
+                <i class="bi bi-calendar3"></i> Publish
+            </a>
+            <a class="nav-link" href="/admin/posts/new">
+                <i class="bi bi-plus-circle"></i> New Post
+            </a>
+            <a class="nav-link" href="/admin/published">
+                <i class="bi bi-clock-history"></i> Published
+            </a>
+            <div class="dropdown">
+                <button class="btn btn-link nav-link dropdown-toggle" type="button" data-bs-toggle="dropdown">
+                    <i class="bi bi-person-circle"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><a class="dropdown-item" href="#">Settings</a></li>
+                    <li><hr class="dropdown-divider"></li>
+                    <li><a class="dropdown-item" href="#">Logout</a></li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</nav>
