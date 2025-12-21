@@ -64,12 +64,15 @@ async fn serve_ui() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<u16>()
         .unwrap_or(3000);
 
-    let listener = TcpListener::bind(format!("{listen_addr}:{port}")).await?;
-
-    info!("UI server listening on {listen_addr}:{port}");
     let app = http::ui::routes(pool, storage_backend, readiness);
-    // Router without state should work directly with serve()
+
+    // Serve over HTTP (nginx will handle HTTPS/TLS termination)
+    // For production, bind to 127.0.0.1 instead of 0.0.0.0 for security
+    let listener = TcpListener::bind(format!("{listen_addr}:{port}")).await?;
+    info!("HTTP server listening on http://{listen_addr}:{port}");
+    info!("Note: Use nginx reverse proxy for HTTPS (see nginx-setup.md)");
     axum::serve(listener, app).await?;
 
     Ok(())
 }
+

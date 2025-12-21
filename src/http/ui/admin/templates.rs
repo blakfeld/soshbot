@@ -4,6 +4,7 @@ use axum::{
 };
 use askama::Template;
 use super::index::ChannelSidebar;
+use crate::http::ui::filters as filters;
 use crate::store::{post_templates, channels};
 use crate::types::PostTemplate;
 use crate::http::context::HandlerContext;
@@ -48,6 +49,18 @@ pub struct CreateTemplateForm {
     pub name: String,
     pub description: Option<String>,
     pub caption: String,
+    #[serde(rename = "platform_caption_instagram")]
+    pub platform_caption_instagram: Option<String>,
+    #[serde(rename = "platform_caption_facebook")]
+    pub platform_caption_facebook: Option<String>,
+    #[serde(rename = "platform_caption_x")]
+    pub platform_caption_x: Option<String>,
+    #[serde(rename = "platform_caption_threads")]
+    pub platform_caption_threads: Option<String>,
+    #[serde(rename = "platform_caption_mastodon")]
+    pub platform_caption_mastodon: Option<String>,
+    #[serde(rename = "platform_caption_bluesky")]
+    pub platform_caption_bluesky: Option<String>,
     pub tags: Option<String>,
     pub location: Option<String>,
     #[serde(rename = "default_channels[]")]
@@ -59,6 +72,18 @@ pub struct UpdateTemplateForm {
     pub name: String,
     pub description: Option<String>,
     pub caption: String,
+    #[serde(rename = "platform_caption_instagram")]
+    pub platform_caption_instagram: Option<String>,
+    #[serde(rename = "platform_caption_facebook")]
+    pub platform_caption_facebook: Option<String>,
+    #[serde(rename = "platform_caption_x")]
+    pub platform_caption_x: Option<String>,
+    #[serde(rename = "platform_caption_threads")]
+    pub platform_caption_threads: Option<String>,
+    #[serde(rename = "platform_caption_mastodon")]
+    pub platform_caption_mastodon: Option<String>,
+    #[serde(rename = "platform_caption_bluesky")]
+    pub platform_caption_bluesky: Option<String>,
     pub tags: Option<String>,
     pub location: Option<String>,
     #[serde(rename = "default_channels[]")]
@@ -77,9 +102,7 @@ pub async fn templates_index(
             id: ch.id.clone(),
             name: ch.name.clone(),
             url: format!("/admin/channels/{}", ch.id),
-            icon: match ch.channel_type {
-                crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-            },
+            icon: ch.channel_type.icon_class().to_string(),
             active: false,
         })
         .collect();
@@ -118,9 +141,7 @@ pub async fn template_new(
             id: ch.id.clone(),
             name: ch.name.clone(),
             url: format!("/admin/channels/{}", ch.id),
-            icon: match ch.channel_type {
-                crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-            },
+            icon: ch.channel_type.icon_class().to_string(),
             active: false,
         })
         .collect();
@@ -146,10 +167,32 @@ pub async fn template_create(
     context: HandlerContext,
     Form(form): Form<CreateTemplateForm>,
 ) -> Result<impl IntoResponse, AppError> {
+    // Build platform-specific captions HashMap
+    let mut platform_captions = std::collections::HashMap::new();
+    if let Some(caption) = form.platform_caption_instagram.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Instagram".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_facebook.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Facebook".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_x.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("X".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_threads.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Threads".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_mastodon.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Mastodon".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_bluesky.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Bluesky".to_string(), caption);
+    }
+    
     let request = CreateTemplateRequest {
         name: form.name,
         description: form.description,
         caption: form.caption,
+        platform_captions,
         tags: form.tags,
         location: form.location,
         default_channels: form.default_channels,
@@ -182,9 +225,7 @@ pub async fn template_edit(
             id: ch.id.clone(),
             name: ch.name.clone(),
             url: format!("/admin/channels/{}", ch.id),
-            icon: match ch.channel_type {
-                crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-            },
+            icon: ch.channel_type.icon_class().to_string(),
             active: false,
         })
         .collect();
@@ -214,12 +255,34 @@ pub async fn template_update(
     Path(template_id): Path<String>,
     Form(form): Form<UpdateTemplateForm>,
 ) -> Result<impl IntoResponse, AppError> {
+    // Build platform-specific captions HashMap
+    let mut platform_captions = std::collections::HashMap::new();
+    if let Some(caption) = form.platform_caption_instagram.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Instagram".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_facebook.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Facebook".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_x.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("X".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_threads.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Threads".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_mastodon.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Mastodon".to_string(), caption);
+    }
+    if let Some(caption) = form.platform_caption_bluesky.filter(|s| !s.trim().is_empty()) {
+        platform_captions.insert("Bluesky".to_string(), caption);
+    }
+    
     update_template(
         context,
         template_id,
         Some(form.name),
         Some(form.description),
         Some(form.caption),
+        Some(platform_captions),
         form.tags,
         Some(form.location),
         Some(form.default_channels),

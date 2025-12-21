@@ -432,6 +432,7 @@ mod tests {
     use super::*;
     use sqlx::SqlitePool;
     use crate::test_utils::db_fixtures;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[sqlx::test(migrations = "./migrations")]
     async fn test_create_media_asset(pool: SqlitePool) -> anyhow::Result<()> {
@@ -440,6 +441,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -464,7 +466,7 @@ mod tests {
             deleted_at: None,
         };
 
-        let result = create_media_asset(&pool, asset.clone()).await?;
+        let result = create_media_asset(&app_pool, asset.clone()).await?;
         assert_eq!(result.id, "asset_1");
         assert_eq!(result.user_id, user_id);
         assert_eq!(result.filename, "test.jpg");
@@ -480,6 +482,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -504,9 +507,9 @@ mod tests {
             deleted_at: None,
         };
 
-        create_media_asset(&pool, asset).await?;
+        create_media_asset(&app_pool, asset).await?;
 
-        let result = get_media_asset(&pool, "asset_1", user_id).await?;
+        let result = get_media_asset(&app_pool, "asset_1", user_id).await?;
         assert!(result.is_some());
         let retrieved = result.unwrap();
         assert_eq!(retrieved.id, "asset_1");
@@ -522,7 +525,8 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
-        let result = get_media_asset(&pool, "nonexistent", user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool);
+        let result = get_media_asset(&app_pool, "nonexistent", user_id).await?;
         assert!(result.is_none());
 
         Ok(())
@@ -537,6 +541,7 @@ mod tests {
         db_fixtures::create_test_user(&pool, user1_id, "user1@example.com", "password").await?;
         db_fixtures::create_test_user(&pool, user2_id, "user2@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -561,9 +566,9 @@ mod tests {
             deleted_at: None,
         };
 
-        create_media_asset(&pool, asset).await?;
+        create_media_asset(&app_pool, asset).await?;
 
-        let result = get_media_asset(&pool, "asset_1", user2_id).await?;
+        let result = get_media_asset(&app_pool, "asset_1", user2_id).await?;
         assert!(result.is_none());
 
         Ok(())
@@ -576,6 +581,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -601,10 +607,10 @@ mod tests {
             updated_at: now,
             deleted_at: None,
         };
-            create_media_asset(&pool, asset).await?;
+            create_media_asset(&app_pool, asset).await?;
         }
 
-        let result = list_media_assets(&pool, user_id, None, None, None).await?;
+        let result = list_media_assets(&app_pool, user_id, None, None, None).await?;
         assert_eq!(result.len(), 3);
 
         Ok(())
@@ -617,6 +623,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -641,7 +648,7 @@ mod tests {
             updated_at: now,
             deleted_at: None,
         };
-        create_media_asset(&pool, asset1).await?;
+        create_media_asset(&app_pool, asset1).await?;
 
         let asset2 = MediaAsset {
             id: "asset_2".to_string(),
@@ -661,14 +668,14 @@ mod tests {
             updated_at: now,
             deleted_at: None,
         };
-        create_media_asset(&pool, asset2).await?;
+        create_media_asset(&app_pool, asset2).await?;
 
         // Filter by mime type
         let filters = MediaAssetFilters {
             mime_type: Some("image/jpeg".to_string()),
             ..Default::default()
         };
-        let result = list_media_assets(&pool, user_id, None, None, Some(filters)).await?;
+        let result = list_media_assets(&app_pool, user_id, None, None, Some(filters)).await?;
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].mime_type, "image/jpeg");
 
@@ -677,7 +684,7 @@ mod tests {
             tag: Some("photo".to_string()),
             ..Default::default()
         };
-        let result = list_media_assets(&pool, user_id, None, None, Some(filters)).await?;
+        let result = list_media_assets(&app_pool, user_id, None, None, Some(filters)).await?;
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].tags[0], "photo");
 
@@ -691,6 +698,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -715,12 +723,12 @@ mod tests {
             deleted_at: None,
         };
 
-        create_media_asset(&pool, asset).await?;
+        create_media_asset(&app_pool, asset).await?;
 
         // Update tags
-        update_media_asset(&pool, "asset_1", user_id, Some(vec!["new".to_string(), "tag".to_string()]), None).await?;
+        update_media_asset(&app_pool, "asset_1", user_id, Some(vec!["new".to_string(), "tag".to_string()]), None).await?;
 
-        let updated = get_media_asset(&pool, "asset_1", user_id).await?.unwrap();
+        let updated = get_media_asset(&app_pool, "asset_1", user_id).await?.unwrap();
         assert_eq!(updated.tags, vec!["new", "tag"]);
 
         Ok(())
@@ -733,6 +741,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -757,13 +766,13 @@ mod tests {
             deleted_at: None,
         };
 
-        create_media_asset(&pool, asset).await?;
+        create_media_asset(&app_pool, asset).await?;
 
         // Soft delete
-        delete_media_asset(&pool, "asset_1", user_id).await?;
+        delete_media_asset(&app_pool, "asset_1", user_id).await?;
 
         // Should not be retrievable
-        let result = get_media_asset(&pool, "asset_1", user_id).await?;
+        let result = get_media_asset(&app_pool, "asset_1", user_id).await?;
         assert!(result.is_none());
 
         Ok(())
@@ -776,6 +785,7 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -801,9 +811,9 @@ mod tests {
             deleted_at: None,
         };
 
-        create_media_asset(&pool, asset).await?;
+        create_media_asset(&app_pool, asset).await?;
 
-        let result = get_media_by_filename(&pool, stored_filename, user_id).await?;
+        let result = get_media_by_filename(&app_pool, stored_filename, user_id).await?;
         assert!(result.is_some());
         assert_eq!(result.unwrap().stored_filename, stored_filename);
 
@@ -823,6 +833,7 @@ mod tests {
             .as_secs();
 
         // Create asset
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let asset = MediaAsset {
             id: "asset_1".to_string(),
             user_id: user_id.to_string(),
@@ -841,7 +852,7 @@ mod tests {
             updated_at: now,
             deleted_at: None,
         };
-        create_media_asset(&pool, asset).await?;
+        create_media_asset(&app_pool, asset).await?;
 
         // Create post
         db_fixtures::create_test_post(
@@ -858,15 +869,16 @@ mod tests {
         ).await?;
 
         // Link post to asset
-        link_post_to_media_asset(&pool, "post_1", "asset_1").await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool);
+        link_post_to_media_asset(&app_pool, "post_1", "asset_1").await?;
 
         // Get assets for post
-        let assets = get_media_assets_for_post(&pool, "post_1").await?;
+        let assets = get_media_assets_for_post(&app_pool, "post_1").await?;
         assert_eq!(assets.len(), 1);
         assert_eq!(assets[0].id, "asset_1");
 
         // Check reference count
-        let count = get_media_asset_reference_count(&pool, "asset_1").await?;
+        let count = get_media_asset_reference_count(&app_pool, "asset_1").await?;
         assert_eq!(count, 1);
 
         Ok(())

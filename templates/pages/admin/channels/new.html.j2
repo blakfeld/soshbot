@@ -14,7 +14,7 @@
                     </a>
                 </div>
                 <div class="card-body">
-                    <form method="POST" action="/admin/channels/new">
+                    <form id="channel-form" onsubmit="return false;">
                         <div class="mb-3">
                             <label for="name" class="form-label">Channel Name</label>
                             <input type="text" class="form-control" id="name" name="name" required>
@@ -24,27 +24,246 @@
                             <label for="channel_type" class="form-label">Channel Type</label>
                             <select class="form-select" id="channel_type" name="channel_type" required>
                                 <option value="Instagram">Instagram</option>
+                                <option value="Facebook">Facebook</option>
+                                <option value="X">X (Twitter)</option>
+                                <option value="Threads">Threads</option>
+                                <option value="Mastodon">Mastodon</option>
+                                <option value="Bluesky">Bluesky</option>
                             </select>
                         </div>
                         
-                        <div class="mb-3">
-                            <label for="access_token" class="form-label">Access Token</label>
-                            <input type="text" class="form-control" id="access_token" name="access_token" placeholder="Instagram access token">
-                            <small class="form-text text-muted">Required for Instagram channels</small>
+                        <!-- Instagram OAuth Section -->
+                        <div class="mb-3 oauth-section" id="instagram-oauth-section">
+                            <div class="alert alert-info">
+                                <i class="bi bi-info-circle"></i> Connect your Instagram account to post content on your behalf.
+                            </div>
+                            <button type="button" class="btn btn-primary" id="connect-instagram-btn">
+                                <i class="bi bi-instagram"></i> Connect Instagram Account
+                            </button>
+                            <small class="form-text text-muted d-block mt-2">
+                                You'll be redirected to Facebook to authorize access to your Instagram account. 
+                                <strong>Note:</strong> Instagram Business accounts are accessed through Facebook, so you'll log in with Facebook. 
+                                Your Instagram account must be a Business or Creator account connected to a Facebook Page.
+                            </small>
                         </div>
                         
-                        <div class="mb-3">
-                            <label for="user_ig_id" class="form-label">Instagram User ID</label>
-                            <input type="text" class="form-control" id="user_ig_id" name="user_ig_id" placeholder="Instagram user ID">
-                            <small class="form-text text-muted">Required for Instagram channels</small>
+                        <!-- Facebook OAuth Section -->
+                        <div class="mb-3 oauth-section" id="facebook-oauth-section" style="display: none;">
+                            <div class="alert alert-info">
+                                <i class="bi bi-info-circle"></i> Connect your Facebook Page to post content on your behalf.
+                            </div>
+                            <button type="button" class="btn btn-primary" id="connect-facebook-btn">
+                                <i class="bi bi-facebook"></i> Connect Facebook Page
+                            </button>
+                            <small class="form-text text-muted d-block mt-2">
+                                You'll be redirected to Facebook to authorize access to your Facebook Page.
+                            </small>
+                        </div>
+                        
+                        <!-- X OAuth Section -->
+                        <div class="mb-3 oauth-section" id="x-oauth-section" style="display: none;">
+                            <div class="alert alert-info">
+                                <i class="bi bi-info-circle"></i> Connect your X (Twitter) account to post content on your behalf.
+                            </div>
+                            <button type="button" class="btn btn-primary" id="connect-x-btn">
+                                <i class="bi bi-twitter-x"></i> Connect X Account
+                            </button>
+                            <small class="form-text text-muted d-block mt-2">
+                                You'll be redirected to X to authorize access to your account.
+                            </small>
+                        </div>
+                        
+                        <!-- Threads OAuth Section -->
+                        <div class="mb-3 oauth-section" id="threads-oauth-section" style="display: none;">
+                            <div class="alert alert-info">
+                                <i class="bi bi-info-circle"></i> Connect your Threads account to post content on your behalf.
+                            </div>
+                            <button type="button" class="btn btn-primary" id="connect-threads-btn">
+                                <i class="bi bi-threads"></i> Connect Threads Account
+                            </button>
+                            <small class="form-text text-muted d-block mt-2">
+                                You'll be redirected to Threads to authorize access to your account.
+                            </small>
+                        </div>
+                        
+                        <!-- Mastodon OAuth Section -->
+                        <div class="mb-3 oauth-section" id="mastodon-oauth-section" style="display: none;">
+                            <div class="alert alert-info">
+                                <i class="bi bi-info-circle"></i> Connect your Mastodon account to post content on your behalf.
+                            </div>
+                            <button type="button" class="btn btn-primary" id="connect-mastodon-btn">
+                                <i class="bi bi-mastodon"></i> Connect Mastodon Account
+                            </button>
+                            <small class="form-text text-muted d-block mt-2">
+                                You'll be redirected to your Mastodon instance to authorize access to your account.
+                            </small>
+                        </div>
+                        
+                        <!-- Bluesky Auth Section -->
+                        <div class="mb-3 oauth-section" id="bluesky-auth-section" style="display: none;">
+                            <div class="alert alert-info">
+                                <i class="bi bi-info-circle"></i> Connect your Bluesky account to post content on your behalf.
+                            </div>
+                            <div class="mb-3">
+                                <label for="bluesky_handle" class="form-label">Bluesky Handle</label>
+                                <input type="text" class="form-control" id="bluesky_handle" name="bluesky_handle" placeholder="username.bsky.social">
+                            </div>
+                            <div class="mb-3">
+                                <label for="bluesky_password" class="form-label">Bluesky App Password</label>
+                                <input type="password" class="form-control" id="bluesky_password" name="bluesky_password" placeholder="Enter your app password">
+                            </div>
+                            <button type="button" class="btn btn-primary" id="connect-bluesky-btn">
+                                <i class="bi bi-bluesky"></i> Connect Bluesky Account
+                            </button>
+                            <small class="form-text text-muted d-block mt-2">
+                                You need to create an app password in your Bluesky account settings. This is more secure than using your main password.
+                            </small>
                         </div>
                         
                         <div class="d-flex gap-2">
                             <a href="/admin/channels/manage" class="btn btn-secondary">Cancel</a>
-                            <button type="submit" class="btn btn-primary">Create Channel</button>
                         </div>
                     </form>
                 </div>
+                
+                <script>
+                    // Show/hide OAuth sections based on selected channel type
+                    const channelTypeSelect = document.getElementById('channel_type');
+                    const oauthSections = document.querySelectorAll('.oauth-section');
+                    
+                    function updateOAuthSection() {
+                        const selectedType = channelTypeSelect.value;
+                        
+                        // Hide all sections
+                        oauthSections.forEach(section => {
+                            section.style.display = 'none';
+                        });
+                        
+                        // Show the appropriate section
+                        switch(selectedType) {
+                            case 'Instagram':
+                                document.getElementById('instagram-oauth-section').style.display = 'block';
+                                break;
+                            case 'Facebook':
+                                document.getElementById('facebook-oauth-section').style.display = 'block';
+                                break;
+                            case 'X':
+                                document.getElementById('x-oauth-section').style.display = 'block';
+                                break;
+                            case 'Threads':
+                                document.getElementById('threads-oauth-section').style.display = 'block';
+                                break;
+                            case 'Mastodon':
+                                document.getElementById('mastodon-oauth-section').style.display = 'block';
+                                break;
+                            case 'Bluesky':
+                                document.getElementById('bluesky-auth-section').style.display = 'block';
+                                break;
+                        }
+                    }
+                    
+                    // Update on change
+                    channelTypeSelect.addEventListener('change', updateOAuthSection);
+                    
+                    // Initialize on page load
+                    updateOAuthSection();
+                    
+                    // Instagram OAuth
+                    document.getElementById('connect-instagram-btn').addEventListener('click', function() {
+                        const channelName = document.getElementById('name').value.trim();
+                        if (!channelName) {
+                            alert('Please enter a channel name first');
+                            return;
+                        }
+                        window.location.href = '/admin/channels/instagram/oauth?channel_name=' + encodeURIComponent(channelName);
+                    });
+                    
+                    // Facebook OAuth
+                    document.getElementById('connect-facebook-btn').addEventListener('click', function() {
+                        const channelName = document.getElementById('name').value.trim();
+                        if (!channelName) {
+                            alert('Please enter a channel name first');
+                            return;
+                        }
+                        window.location.href = '/admin/channels/facebook/oauth?channel_name=' + encodeURIComponent(channelName);
+                    });
+                    
+                    // X OAuth
+                    document.getElementById('connect-x-btn').addEventListener('click', function() {
+                        const channelName = document.getElementById('name').value.trim();
+                        if (!channelName) {
+                            alert('Please enter a channel name first');
+                            return;
+                        }
+                        window.location.href = '/admin/channels/x/oauth?channel_name=' + encodeURIComponent(channelName);
+                    });
+                    
+                    // Threads OAuth
+                    document.getElementById('connect-threads-btn').addEventListener('click', function() {
+                        const channelName = document.getElementById('name').value.trim();
+                        if (!channelName) {
+                            alert('Please enter a channel name first');
+                            return;
+                        }
+                        window.location.href = '/admin/channels/threads/oauth?channel_name=' + encodeURIComponent(channelName);
+                    });
+                    
+                    // Mastodon OAuth
+                    document.getElementById('connect-mastodon-btn').addEventListener('click', function() {
+                        const channelName = document.getElementById('name').value.trim();
+                        if (!channelName) {
+                            alert('Please enter a channel name first');
+                            return;
+                        }
+                        window.location.href = '/admin/channels/mastodon/oauth?channel_name=' + encodeURIComponent(channelName);
+                    });
+                    
+                    // Bluesky Auth (uses form submission)
+                    document.getElementById('connect-bluesky-btn').addEventListener('click', function() {
+                        const channelName = document.getElementById('name').value.trim();
+                        const handle = document.getElementById('bluesky_handle').value.trim();
+                        const password = document.getElementById('bluesky_password').value.trim();
+                        
+                        if (!channelName) {
+                            alert('Please enter a channel name first');
+                            return;
+                        }
+                        if (!handle) {
+                            alert('Please enter your Bluesky handle');
+                            return;
+                        }
+                        if (!password) {
+                            alert('Please enter your Bluesky app password');
+                            return;
+                        }
+                        
+                        // Create form and submit to Bluesky auth endpoint
+                        const form = document.createElement('form');
+                        form.method = 'POST';
+                        form.action = '/admin/channels/bluesky/auth';
+                        
+                        const nameInput = document.createElement('input');
+                        nameInput.type = 'hidden';
+                        nameInput.name = 'channel_name';
+                        nameInput.value = channelName;
+                        form.appendChild(nameInput);
+                        
+                        const handleInput = document.createElement('input');
+                        handleInput.type = 'hidden';
+                        handleInput.name = 'handle';
+                        handleInput.value = handle;
+                        form.appendChild(handleInput);
+                        
+                        const passwordInput = document.createElement('input');
+                        passwordInput.type = 'hidden';
+                        passwordInput.name = 'app_password';
+                        passwordInput.value = password;
+                        form.appendChild(passwordInput);
+                        
+                        document.body.appendChild(form);
+                        form.submit();
+                    });
+                </script>
             </div>
         </div>
     </div>

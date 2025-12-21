@@ -1,5 +1,5 @@
-use crate::channels::instagram::InstagramClient;
-use crate::channels::instagram::types as instagram_types;
+use crate::services::instagram::InstagramClient;
+use crate::services::instagram::types as instagram_types;
 use crate::store::channels;
 use crate::types::Post;
 use crate::db::AppPool;

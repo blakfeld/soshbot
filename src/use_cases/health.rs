@@ -114,8 +114,8 @@ pub async fn check_migrations_status(pool: &AppPool) -> MigrationStatus {
     match count {
         Ok(count) => {
             // Expected migration count (update this if migrations are added)
-            // Current migrations: 0001, 0002, 0003, 0004, 0005, 0006, 0007 = 7
-            const EXPECTED_MIGRATIONS: i64 = 7;
+            // Current migrations: 0001, 0002, 0003, 0004, 0005, 0006, 0007, 0008, 0009, 0010 = 10
+            const EXPECTED_MIGRATIONS: i64 = 10;
             
             if count >= EXPECTED_MIGRATIONS {
                 MigrationStatus::Complete

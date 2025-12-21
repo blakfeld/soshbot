@@ -8,10 +8,9 @@ use time::Duration;
 use askama::Template;
 use serde::Deserialize;
 use tracing::info;
-use std::time::{SystemTime, UNIX_EPOCH};
-use bcrypt::{hash, verify, DEFAULT_COST};
 use crate::db::AppPool;
 use crate::http::error::AppError;
+use crate::use_cases::auth::{self, LoginRequest, RegisterRequest};
 
 const SESSION_COOKIE_NAME: &str = "session_id";
 
@@ -69,32 +68,21 @@ pub async fn login(
     cookies: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> Result<impl IntoResponse, AppError> {
-    // Get user from database
-    let user = sqlx::query!(
-        "SELECT id, name, email, password FROM users WHERE email = ?",
-        form.email
-    )
-    .fetch_optional(pool.as_sqlite())
-    .await?
-    .ok_or_else(|| AppError::validation("Invalid email or password"))?;
-
-    // Verify password
-    let password_valid = verify(&form.password, &user.password)
-        .map_err(|_| AppError::internal("Password verification failed"))?;
+    let request = LoginRequest {
+        email: form.email,
+        password: form.password,
+    };
     
-    if !password_valid {
-        return Err(AppError::validation("Invalid email or password"));
-    }
+    let result = auth::login(&pool, request).await?;
 
     // Set session cookie
-    let user_id = user.id.unwrap_or_default();
-    let mut cookie = Cookie::new(SESSION_COOKIE_NAME, user_id);
+    let mut cookie = Cookie::new(SESSION_COOKIE_NAME, result.user_id);
     cookie.set_path("/");
     cookie.set_same_site(SameSite::Lax);
     cookie.set_http_only(true);
     cookie.set_secure(false); // Set to true in production with HTTPS
 
-    info!("User logged in: {}", user.email);
+    info!("User logged in: {}", result.user_email);
     Ok((cookies.add(cookie), Redirect::to("/admin")))
 }
 
@@ -103,46 +91,22 @@ pub async fn register(
     cookies: CookieJar,
     Form(form): Form<RegisterForm>,
 ) -> Result<impl IntoResponse, AppError> {
-    // Check if email already exists
-    let existing = sqlx::query!(
-        "SELECT id FROM users WHERE email = ?",
-        form.email
-    )
-    .fetch_optional(pool.as_sqlite())
-    .await?;
-
-    if existing.is_some() {
-        return Err(AppError::validation("Email already registered"));
-    }
-
-    // Hash password
-    let hashed_password = hash(&form.password, DEFAULT_COST)
-        .map_err(|e| AppError::internal(&format!("Failed to hash password: {}", e)))?;
-
-    // Create user
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let user_id = format!("user_{}", now);
-    let created_at = now as i64;
-    let updated_at = now as i64;
-
-    sqlx::query!(
-        "INSERT INTO users (id, name, email, password, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-        user_id, form.name, form.email, hashed_password, created_at, updated_at
-    )
-    .execute(pool.as_sqlite())
-    .await?;
+    let request = RegisterRequest {
+        name: form.name,
+        email: form.email,
+        password: form.password,
+    };
+    
+    let result = auth::register(&pool, request).await?;
 
     // Set session cookie
-    let mut cookie = Cookie::new(SESSION_COOKIE_NAME, user_id);
+    let mut cookie = Cookie::new(SESSION_COOKIE_NAME, result.user_id);
     cookie.set_path("/");
     cookie.set_same_site(SameSite::Lax);
     cookie.set_http_only(true);
     cookie.set_secure(false); // Set to true in production with HTTPS
 
-    info!("User registered: {}", form.email);
+    info!("User registered: {}", result.user_email);
     Ok((cookies.add(cookie), Redirect::to("/admin")))
 }
 
@@ -151,7 +115,7 @@ pub async fn logout(cookies: CookieJar) -> impl IntoResponse {
     cookie.set_path("/");
     cookie.set_same_site(SameSite::Lax);
     cookie.set_http_only(true);
-            cookie.set_max_age(Duration::seconds(0));
+    cookie.set_max_age(Duration::seconds(0));
     (cookies.add(cookie), Redirect::to("/login")).into_response()
 }
 
@@ -166,13 +130,13 @@ pub fn get_user_id_from_request(request: &axum::extract::Request) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::SqlitePool;
     use axum_extra::extract::cookie::CookieJar;
     use axum::extract::Extension;
     use anyhow::Context;
     use crate::test_utils::db_fixtures;
     use crate::db::AppPool;
     use serde_json::json;
+    use sqlx::Row;
 
     #[sqlx::test(migrations = "./migrations")]
     async fn test_get_current_user_id(_pool: sqlx::SqlitePool) -> anyhow::Result<()> {
@@ -212,23 +176,28 @@ mod tests {
         .await;
 
         // Check that user was created in database
-        let user = sqlx::query!("SELECT id, name, email FROM users WHERE email = ?", "test@example.com")
+        let user_row = sqlx::query("SELECT id, name, email FROM users WHERE email = ?")
+            .bind("test@example.com")
             .fetch_optional(&pool)
             .await
             .context("Database error")?;
         
-        assert!(user.is_some());
-        let user = user.unwrap();
-        assert_eq!(user.name, "Test User");
-        assert_eq!(user.email, "test@example.com");
+        assert!(user_row.is_some());
+        let user_row = user_row.unwrap();
+        let name: String = user_row.try_get("name").context("Database error")?;
+        let email: String = user_row.try_get("email").context("Database error")?;
+        assert_eq!(name, "Test User");
+        assert_eq!(email, "test@example.com");
 
         // Verify password is hashed
-        let stored_password = sqlx::query!("SELECT password FROM users WHERE email = ?", "test@example.com")
+        let stored_password_row = sqlx::query("SELECT password FROM users WHERE email = ?")
+            .bind("test@example.com")
             .fetch_one(&pool)
             .await
             .context("Database error")?;
-        assert_ne!(stored_password.password, "password123");
-        assert!(bcrypt::verify("password123", &stored_password.password).unwrap());
+        let stored_password: String = stored_password_row.try_get("password").context("Database error")?;
+        assert_ne!(stored_password, "password123");
+        assert!(bcrypt::verify("password123", &stored_password).unwrap());
 
         Ok(())
     }
@@ -262,11 +231,13 @@ mod tests {
 
         // Should return an error response (check status code in actual response)
         // Verify only one user exists
-        let count = sqlx::query!("SELECT COUNT(*) as count FROM users WHERE email = ?", "existing@example.com")
+        let count_row = sqlx::query("SELECT COUNT(*) as count FROM users WHERE email = ?")
+            .bind("existing@example.com")
             .fetch_one(&pool)
             .await
             .context("Database error")?;
-        assert_eq!(count.count, 1);
+        let count: i64 = count_row.try_get("count").context("Database error")?;
+        assert_eq!(count, 1);
 
         Ok(())
     }

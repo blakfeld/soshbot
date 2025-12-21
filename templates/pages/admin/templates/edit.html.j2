@@ -27,16 +27,82 @@
                         </div>
                         
                         <div class="mb-3">
-                            <label for="caption" class="form-label">Caption Template <span class="text-danger">*</span></label>
+                            <label for="caption" class="form-label">Default Caption Template <span class="text-danger">*</span></label>
                             <textarea class="form-control" id="caption" name="caption" rows="8" required>{{ template.caption|escape }}</textarea>
                             <small class="form-text text-muted">
-                                <i class="bi bi-info-circle"></i> Available placeholders:
-                                <code>{{date}}</code> (current date),
-                                <code>{{time}}</code> (current time),
-                                <code>{{datetime}}</code> (date and time),
-                                <code>{{location}}</code> (location),
-                                or any custom placeholder like <code>{{custom_field}}</code>
+                                <i class="bi bi-info-circle"></i> This is the default caption used for all platforms unless you specify platform-specific captions below.
+                                Available placeholders:
+                                <code>{% raw %}{{date}}{% endraw %}</code> (current date),
+                                <code>{% raw %}{{time}}{% endraw %}</code> (current time),
+                                <code>{% raw %}{{datetime}}{% endraw %}</code> (date and time),
+                                <code>{% raw %}{{location}}{% endraw %}</code> (location),
+                                or any custom placeholder like <code>{% raw %}{{custom_field}}{% endraw %}</code>
                             </small>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label mb-0">Platform-Specific Captions (Optional)</label>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#platform-captions-collapse" aria-expanded="false" aria-controls="platform-captions-collapse">
+                                    <i class="bi bi-chevron-down"></i> Show/Hide
+                                </button>
+                            </div>
+                            <div class="collapse" id="platform-captions-collapse">
+                                <div class="card card-body bg-light">
+                                    <small class="text-muted mb-3 d-block">
+                                        <i class="bi bi-info-circle"></i> Set different captions for specific platforms. If not set, the default caption above will be used.
+                                    </small>
+                                    
+                                    <div class="mb-3">
+                                        <label for="platform_caption_instagram" class="form-label small">
+                                            <i class="bi bi-instagram me-1"></i> Instagram
+                                        </label>
+                                        <textarea class="form-control form-control-sm" id="platform_caption_instagram" name="platform_caption_instagram" rows="4" 
+                                                  placeholder="Instagram-specific caption (optional)">{% if let Some(caption) = template.platform_captions.get("Instagram") %}{{ caption|escape }}{% endif %}</textarea>
+                                    </div>
+                                    
+                                    <div class="mb-3">
+                                        <label for="platform_caption_facebook" class="form-label small">
+                                            <i class="bi bi-facebook me-1"></i> Facebook
+                                        </label>
+                                        <textarea class="form-control form-control-sm" id="platform_caption_facebook" name="platform_caption_facebook" rows="4" 
+                                                  placeholder="Facebook-specific caption (optional)">{% if let Some(caption) = template.platform_captions.get("Facebook") %}{{ caption|escape }}{% endif %}</textarea>
+                                    </div>
+                                    
+                                    <div class="mb-3">
+                                        <label for="platform_caption_x" class="form-label small">
+                                            <i class="bi bi-twitter-x me-1"></i> X (Twitter)
+                                        </label>
+                                        <textarea class="form-control form-control-sm" id="platform_caption_x" name="platform_caption_x" rows="4" 
+                                                  placeholder="X-specific caption (optional, max 280 chars)">{% if let Some(caption) = template.platform_captions.get("X") %}{{ caption|escape }}{% endif %}</textarea>
+                                        <small class="form-text text-muted">X has a 280 character limit</small>
+                                    </div>
+                                    
+                                    <div class="mb-3">
+                                        <label for="platform_caption_threads" class="form-label small">
+                                            <i class="bi bi-threads me-1"></i> Threads
+                                        </label>
+                                        <textarea class="form-control form-control-sm" id="platform_caption_threads" name="platform_caption_threads" rows="4" 
+                                                  placeholder="Threads-specific caption (optional, max 500 chars)">{% if let Some(caption) = template.platform_captions.get("Threads") %}{{ caption|escape }}{% endif %}</textarea>
+                                    </div>
+                                    
+                                    <div class="mb-3">
+                                        <label for="platform_caption_mastodon" class="form-label small">
+                                            <i class="bi bi-mastodon me-1"></i> Mastodon
+                                        </label>
+                                        <textarea class="form-control form-control-sm" id="platform_caption_mastodon" name="platform_caption_mastodon" rows="4" 
+                                                  placeholder="Mastodon-specific caption (optional)">{% if let Some(caption) = template.platform_captions.get("Mastodon") %}{{ caption|escape }}{% endif %}</textarea>
+                                    </div>
+                                    
+                                    <div class="mb-0">
+                                        <label for="platform_caption_bluesky" class="form-label small">
+                                            <i class="bi bi-cloud me-1"></i> Bluesky
+                                        </label>
+                                        <textarea class="form-control form-control-sm" id="platform_caption_bluesky" name="platform_caption_bluesky" rows="4" 
+                                                  placeholder="Bluesky-specific caption (optional, max 300 graphemes)">{% if let Some(caption) = template.platform_captions.get("Bluesky") %}{{ caption|escape }}{% endif %}</textarea>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                         
                         <div class="mb-3">

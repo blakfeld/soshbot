@@ -175,7 +175,7 @@ pub async fn find_or_create_media_asset_from_url(
     let stored_filename = storage_path.split('/').next_back().unwrap_or(&storage_path);
         match media_assets::get_media_by_filename(&context.state.pool, stored_filename, &context.user_id).await {
         Ok(Some(existing_asset)) => {
-            return Ok(Some(existing_asset.id));
+            Ok(Some(existing_asset.id))
         }
         Ok(None) => {
             // Download file from storage to calculate hash and process
@@ -198,7 +198,7 @@ pub async fn find_or_create_media_asset_from_url(
                 match media_assets::get_media_by_hash(&context.state.pool, &file_hash, &context.user_id).await {
                     Ok(Some(existing_asset)) => {
                         // Duplicate found - reuse existing
-                        return Ok(Some(existing_asset.id));
+                        Ok(Some(existing_asset.id))
                     }
                     Ok(None) => {
                         // New file - create asset

@@ -11,6 +11,7 @@ pub struct CreateTemplateRequest {
     pub name: String,
     pub description: Option<String>,
     pub caption: String,
+    pub platform_captions: std::collections::HashMap<String, String>, // Platform-specific captions
     pub tags: Option<String>, // Comma-separated
     pub location: Option<String>,
     pub default_channels: Vec<String>,
@@ -20,6 +21,7 @@ pub struct CreateTemplateRequest {
 pub struct ApplyTemplateRequest {
     pub template_id: String,
     pub variables: Option<TemplateVariables>, // Optional overrides
+    pub selected_channels: Option<Vec<String>>, // Optional channel IDs to determine platform-specific caption
 }
 
 /// Result of applying a template
@@ -71,6 +73,7 @@ pub async fn create_template(
         name: request.name.trim().to_string(),
         description: request.description.map(|d| d.trim().to_string()).filter(|d| !d.is_empty()),
         caption: request.caption,
+        platform_captions: request.platform_captions,
         tags: parse_tags(request.tags.as_ref()),
         location: request.location.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()),
         default_channels: request.default_channels,
@@ -108,8 +111,31 @@ pub async fn apply_template(
         vars.location = template.location.clone();
     }
 
-    // Substitute placeholders in caption
-    let caption = template_engine::substitute_placeholders(&template.caption, &vars);
+    // Determine which caption to use based on selected channels
+    let caption_template = if let Some(ref channel_ids) = request.selected_channels {
+        if !channel_ids.is_empty() {
+            // Load channels to get their types
+            let channel_list = channels::list_channels(&context.state.pool, &context.user_id).await?;
+            
+            // Find the first selected channel and use its platform-specific caption
+            if let Some(selected_channel) = channel_list.iter().find(|ch| channel_ids.contains(&ch.id)) {
+                // Try to get platform-specific caption for this channel type
+                let platform_key = selected_channel.channel_type.as_str();
+                template.platform_captions
+                    .get(platform_key)
+                    .map(|s| s.as_str())
+                    .unwrap_or(&template.caption)
+            } else {
+                &template.caption
+            }
+        } else {
+            &template.caption
+        }
+    } else {
+        &template.caption
+    };
+    
+    let caption = template_engine::substitute_placeholders(caption_template, &vars);
 
     // Build PostFormData
     let form_data = PostFormData {
@@ -121,6 +147,7 @@ pub async fn apply_template(
         },
         location: vars.location.or(template.location),
         channels: template.default_channels,
+        channel_specific_data: std::collections::HashMap::new(), // Empty by default
         schedule_type: "now".to_string(), // Default to "now", user can change
         schedule_time: None,
         media_url: None,
@@ -133,12 +160,14 @@ pub async fn apply_template(
 }
 
 /// Update a post template
+#[allow(clippy::too_many_arguments)]
 pub async fn update_template(
     context: HandlerContext,
     template_id: String,
     name: Option<String>,
     description: Option<Option<String>>,
     caption: Option<String>,
+    platform_captions: Option<std::collections::HashMap<String, String>>,
     tags: Option<String>,
     location: Option<Option<String>>,
     default_channels: Option<Vec<String>>,
@@ -189,6 +218,7 @@ pub async fn update_template(
         name,
         description,
         caption,
+        platform_captions,
         parsed_tags,
         location,
         default_channels,

@@ -2,30 +2,34 @@ use crate::types::{Post, PostChannel, Channel, ChannelType};
 use crate::db::AppPool;
 use anyhow::Error;
 use serde_json;
+use sqlx::Row;
 
 pub async fn get_post(pool: &AppPool, id: &str, user_id: &str) -> Result<Option<Post>, Error> {
     let sqlite_pool = pool.inner();
-    let row = sqlx::query!(
+    let row = sqlx::query(
         "SELECT id, user_id, media_url, caption, tags, location, media_type, status, created_at, updated_at FROM posts WHERE id = ? AND user_id = ?",
-        id, user_id
     )
+    .bind(id)
+    .bind(user_id)
     .fetch_optional(sqlite_pool)
     .await?;
 
     if let Some(row) = row {
-        let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
-        let status = crate::types::PostStatus::parse(&row.status);
+        let tags_json: String = row.try_get("tags")?;
+        let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+        let status_str: String = row.try_get("status")?;
+        let status = crate::types::PostStatus::parse(&status_str);
         Ok(Some(Post {
-            id: row.id.unwrap_or_default(),
-            user_id: row.user_id,
-            media_url: row.media_url,
-            caption: row.caption,
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            media_url: row.try_get("media_url")?,
+            caption: row.try_get("caption")?,
             tags,
-            location: row.location,
-            media_type: row.media_type,
+            location: row.try_get("location")?,
+            media_type: row.try_get("media_type")?,
             status,
-            created_at: row.created_at as u64,
-            updated_at: row.updated_at as u64,
+            created_at: row.try_get::<i64, _>("created_at")? as u64,
+            updated_at: row.try_get::<i64, _>("updated_at")? as u64,
         }))
     } else {
         Ok(None)
@@ -35,7 +39,7 @@ pub async fn get_post(pool: &AppPool, id: &str, user_id: &str) -> Result<Option<
 pub async fn list_scheduled_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(Post, Vec<Channel>, Option<u64>)>, Error> {
     let sqlite_pool = pool.inner();
     // Get all scheduled posts with their channels for the user
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT 
             p.id, p.user_id, p.media_url, p.caption, p.tags, p.location, p.media_type, p.status, p.created_at, p.updated_at,
@@ -48,8 +52,8 @@ pub async fn list_scheduled_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(
         WHERE p.user_id = ?
         ORDER BY COALESCE(sp.schedule_time, p.created_at) DESC
         "#,
-        user_id
     )
+    .bind(user_id)
     .fetch_all(sqlite_pool)
     .await?;
 
@@ -58,46 +62,46 @@ pub async fn list_scheduled_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(
     let mut posts_map: HashMap<String, (Post, Vec<Channel>, Option<u64>)> = HashMap::new();
 
     for row in rows {
-        let post_id = row.id.as_ref().cloned().unwrap_or_default();
+        let post_id: String = row.try_get("id")?;
         
         if !posts_map.contains_key(&post_id) {
-            let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
-            let status = crate::types::PostStatus::parse(&row.status);
+            let tags_json: String = row.try_get("tags")?;
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            let status_str: String = row.try_get("status")?;
+            let status = crate::types::PostStatus::parse(&status_str);
             let post = Post {
-                id: row.id.as_ref().cloned().unwrap_or_default(),
-                user_id: row.user_id.clone(),
-                media_url: row.media_url,
-                caption: row.caption.clone(),
+                id: post_id.clone(),
+                user_id: row.try_get("user_id")?,
+                media_url: row.try_get("media_url")?,
+                caption: row.try_get("caption")?,
                 tags,
-                location: row.location,
-                media_type: row.media_type.clone(),
+                location: row.try_get("location")?,
+                media_type: row.try_get("media_type")?,
                 status,
-                created_at: row.created_at as u64,
-                updated_at: row.updated_at as u64,
+                created_at: row.try_get::<i64, _>("created_at")? as u64,
+                updated_at: row.try_get::<i64, _>("updated_at")? as u64,
             };
-            // schedule_time from LEFT JOIN can be NULL, but sqlx infers it as non-nullable
-            // We need to handle this at runtime by checking if there's a scheduled_post
-            // For now, if schedule_time is 0, treat it as None
-            let schedule_time = if row.schedule_time != 0 {
-                Some(row.schedule_time as u64)
-            } else {
-                None
-            };
+            let schedule_time = row
+                .try_get::<Option<i64>, _>("schedule_time")?
+                .map(|t| t as u64);
             posts_map.insert(post_id.clone(), (post, Vec::new(), schedule_time));
         }
 
-        if let Some(channel_id) = &row.channel_id {
-            let channel_type = match row.channel_type.as_str() {
-                "Instagram" => ChannelType::Instagram,
-                _ => ChannelType::Instagram, // Default
-            };
+        let channel_id: Option<String> = row.try_get("channel_id")?;
+        if let Some(channel_id) = channel_id {
+            let channel_type_str: Option<String> = row.try_get("channel_type")?;
+            let channel_type = ChannelType::parse(channel_type_str.as_deref().unwrap_or("Instagram"));
             let channel = Channel {
-                id: channel_id.clone(),
-                user_id: row.channel_user_id.clone(),
-                name: row.channel_name.clone(),
+                id: channel_id,
+                user_id: row.try_get::<Option<String>, _>("channel_user_id")?.unwrap_or_default(),
+                name: row.try_get::<Option<String>, _>("channel_name")?.unwrap_or_default(),
                 channel_type,
-                created_at: row.channel_created_at as u64,
-                updated_at: row.channel_updated_at as u64,
+                created_at: row
+                    .try_get::<Option<i64>, _>("channel_created_at")?
+                    .unwrap_or(0) as u64,
+                updated_at: row
+                    .try_get::<Option<i64>, _>("channel_updated_at")?
+                    .unwrap_or(0) as u64,
             };
             if let Some((_, channels, _)) = posts_map.get_mut(&post_id) {
                 if !channels.iter().any(|c| c.id == channel.id) {
@@ -110,10 +114,62 @@ pub async fn list_scheduled_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(
     Ok(posts_map.into_values().collect())
 }
 
+/// List scheduled posts for a specific channel
+pub async fn list_posts_for_channel(
+    pool: &AppPool,
+    user_id: &str,
+    channel_id: &str,
+) -> Result<Vec<(Post, Option<u64>)>, Error> {
+    let sqlite_pool = pool.inner();
+    // Get all scheduled posts for the specific channel
+    let rows = sqlx::query(
+        r#"
+        SELECT 
+            p.id, p.user_id, p.media_url, p.caption, p.tags, p.location, p.media_type, p.status, p.created_at, p.updated_at,
+            sp.schedule_time as schedule_time
+        FROM posts p
+        INNER JOIN post_channels pc ON p.id = pc.post_id AND pc.channel_id = ?
+        LEFT JOIN scheduled_posts sp ON p.id = sp.post_id
+        WHERE p.user_id = ? AND (p.status = 'scheduled' OR p.status = 'draft')
+        ORDER BY COALESCE(sp.schedule_time, p.created_at) DESC
+        "#,
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_all(sqlite_pool)
+    .await?;
+
+    let mut posts = Vec::new();
+    for row in rows {
+        let tags_json: String = row.try_get("tags")?;
+        let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+        let status_str: String = row.try_get("status")?;
+        let status = crate::types::PostStatus::parse(&status_str);
+        let post = Post {
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            media_url: row.try_get("media_url")?,
+            caption: row.try_get("caption")?,
+            tags,
+            location: row.try_get("location")?,
+            media_type: row.try_get("media_type")?,
+            status,
+            created_at: row.try_get::<i64, _>("created_at")? as u64,
+            updated_at: row.try_get::<i64, _>("updated_at")? as u64,
+        };
+        let schedule_time = row
+            .try_get::<Option<i64>, _>("schedule_time")?
+            .map(|t| t as u64);
+        posts.push((post, schedule_time));
+    }
+
+    Ok(posts)
+}
+
 /// List all draft posts for a user
 pub async fn list_draft_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(Post, Vec<Channel>)>, Error> {
     let sqlite_pool = pool.inner();
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT 
             p.id, p.user_id, p.media_url, p.caption, p.tags, p.location, p.media_type, p.status, p.created_at, p.updated_at,
@@ -124,8 +180,8 @@ pub async fn list_draft_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(Post
         WHERE p.user_id = ? AND p.status = 'draft'
         ORDER BY p.updated_at DESC
         "#,
-        user_id
     )
+    .bind(user_id)
     .fetch_all(sqlite_pool)
     .await?;
 
@@ -134,38 +190,43 @@ pub async fn list_draft_posts(pool: &AppPool, user_id: &str) -> Result<Vec<(Post
     let mut posts_map: HashMap<String, (Post, Vec<Channel>)> = HashMap::new();
 
     for row in rows {
-        let post_id = row.id.as_ref().cloned().unwrap_or_default();
+        let post_id: String = row.try_get("id")?;
         
         if !posts_map.contains_key(&post_id) {
-            let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
-            let status = crate::types::PostStatus::parse(&row.status);
+            let tags_json: String = row.try_get("tags")?;
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            let status_str: String = row.try_get("status")?;
+            let status = crate::types::PostStatus::parse(&status_str);
             let post = Post {
-                id: row.id.as_ref().cloned().unwrap_or_default(),
-                user_id: row.user_id.clone(),
-                media_url: row.media_url,
-                caption: row.caption.clone(),
+                id: post_id.clone(),
+                user_id: row.try_get("user_id")?,
+                media_url: row.try_get("media_url")?,
+                caption: row.try_get("caption")?,
                 tags,
-                location: row.location,
-                media_type: row.media_type.clone(),
+                location: row.try_get("location")?,
+                media_type: row.try_get("media_type")?,
                 status,
-                created_at: row.created_at as u64,
-                updated_at: row.updated_at as u64,
+                created_at: row.try_get::<i64, _>("created_at")? as u64,
+                updated_at: row.try_get::<i64, _>("updated_at")? as u64,
             };
             posts_map.insert(post_id.clone(), (post, Vec::new()));
         }
 
-        if let Some(channel_id) = &row.channel_id {
-            let channel_type = match row.channel_type.as_str() {
-                "Instagram" => ChannelType::Instagram,
-                _ => ChannelType::Instagram, // Default
-            };
+        let channel_id: Option<String> = row.try_get("channel_id")?;
+        if let Some(channel_id) = channel_id {
+            let channel_type_str: Option<String> = row.try_get("channel_type")?;
+            let channel_type = ChannelType::parse(channel_type_str.as_deref().unwrap_or("Instagram"));
             let channel = Channel {
-                id: channel_id.clone(),
-                user_id: row.channel_user_id.clone(),
-                name: row.channel_name.clone(),
+                id: channel_id,
+                user_id: row.try_get::<Option<String>, _>("channel_user_id")?.unwrap_or_default(),
+                name: row.try_get::<Option<String>, _>("channel_name")?.unwrap_or_default(),
                 channel_type,
-                created_at: row.channel_created_at as u64,
-                updated_at: row.channel_updated_at as u64,
+                created_at: row
+                    .try_get::<Option<i64>, _>("channel_created_at")?
+                    .unwrap_or(0) as u64,
+                updated_at: row
+                    .try_get::<Option<i64>, _>("channel_updated_at")?
+                    .unwrap_or(0) as u64,
             };
             if let Some((_, channels)) = posts_map.get_mut(&post_id) {
                 if !channels.iter().any(|c| c.id == channel.id) {
@@ -195,10 +256,19 @@ pub async fn create_post(
     let status_str = post.status.as_str();
     let created_at_i64 = post.created_at as i64;
     let updated_at_i64 = post.updated_at as i64;
-    sqlx::query!(
+    sqlx::query(
         "INSERT INTO posts (id, user_id, media_url, caption, tags, location, media_type, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        post.id, post.user_id, post.media_url, post.caption, tags_json, post.location, post.media_type, status_str, created_at_i64, updated_at_i64
     )
+    .bind(&post.id)
+    .bind(&post.user_id)
+    .bind(&post.media_url)
+    .bind(&post.caption)
+    .bind(tags_json)
+    .bind(&post.location)
+    .bind(&post.media_type)
+    .bind(status_str)
+    .bind(created_at_i64)
+    .bind(updated_at_i64)
     .execute(&mut *tx)
     .await?;
 
@@ -212,10 +282,14 @@ pub async fn create_post(
             .transpose()?
             .unwrap_or_else(|| "{}".to_string());
         
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO post_channels (post_id, channel_id, channel_specific_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-            post.id, channel_id, channel_data, created_at_i64, updated_at_i64
         )
+        .bind(&post.id)
+        .bind(channel_id)
+        .bind(channel_data)
+        .bind(created_at_i64)
+        .bind(updated_at_i64)
         .execute(&mut *tx)
         .await?;
     }
@@ -226,10 +300,14 @@ pub async fn create_post(
         let sched_time_i64 = sched_time as i64;
         let created_at_i64 = post.created_at as i64;
         let updated_at_i64 = post.updated_at as i64;
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO scheduled_posts (id, post_id, schedule_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-            scheduled_id, post.id, sched_time_i64, created_at_i64, updated_at_i64
         )
+        .bind(&scheduled_id)
+        .bind(&post.id)
+        .bind(sched_time_i64)
+        .bind(created_at_i64)
+        .bind(updated_at_i64)
         .execute(&mut *tx)
         .await?;
     }
@@ -249,12 +327,11 @@ pub async fn update_post(
     let mut tx = pool.begin().await?;
 
     // Verify post belongs to user
-    let existing = sqlx::query!(
-        "SELECT id FROM posts WHERE id = ? AND user_id = ?",
-        post.id, user_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing = sqlx::query("SELECT id FROM posts WHERE id = ? AND user_id = ?")
+        .bind(&post.id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
 
     if existing.is_none() {
         return Err(anyhow::anyhow!("Post not found or access denied"));
@@ -267,15 +344,24 @@ pub async fn update_post(
     let tags_json = serde_json::to_string(&post.tags)?;
     let status_str = post.status.as_str();
     let updated_at_i64 = post.updated_at as i64;
-    sqlx::query!(
+    sqlx::query(
         "UPDATE posts SET media_url = ?, caption = ?, tags = ?, location = ?, media_type = ?, status = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-        post.media_url, post.caption, tags_json, post.location, post.media_type, status_str, updated_at_i64, post.id, user_id
     )
+    .bind(&post.media_url)
+    .bind(&post.caption)
+    .bind(tags_json)
+    .bind(&post.location)
+    .bind(&post.media_type)
+    .bind(status_str)
+    .bind(updated_at_i64)
+    .bind(&post.id)
+    .bind(user_id)
     .execute(&mut *tx)
     .await?;
 
     // Delete existing post_channels
-    sqlx::query!("DELETE FROM post_channels WHERE post_id = ?", post.id)
+    sqlx::query("DELETE FROM post_channels WHERE post_id = ?")
+        .bind(&post.id)
         .execute(&mut *tx)
         .await?;
 
@@ -289,10 +375,14 @@ pub async fn update_post(
             .transpose()?
             .unwrap_or_else(|| "{}".to_string());
         
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO post_channels (post_id, channel_id, channel_specific_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-            post.id, channel_id, channel_data, created_at_i64, updated_at_i64
         )
+        .bind(&post.id)
+        .bind(channel_id)
+        .bind(channel_data)
+        .bind(created_at_i64)
+        .bind(updated_at_i64)
         .execute(&mut *tx)
         .await?;
     }
@@ -301,34 +391,37 @@ pub async fn update_post(
     if let Some(sched_time) = schedule_time {
         let scheduled_id = format!("{}_scheduled", post.id);
         // Check if exists first
-        let exists = sqlx::query!(
-            "SELECT id FROM scheduled_posts WHERE post_id = ?",
-            post.id
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
+        let exists = sqlx::query("SELECT id FROM scheduled_posts WHERE post_id = ?")
+            .bind(&post.id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
         let sched_time_i64 = sched_time as i64;
         let created_at_i64 = post.created_at as i64;
         let updated_at_i64 = post.updated_at as i64;
         if exists.is_some() {
-            sqlx::query!(
-                "UPDATE scheduled_posts SET schedule_time = ?, updated_at = ? WHERE post_id = ?",
-                sched_time_i64, updated_at_i64, post.id
-            )
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE scheduled_posts SET schedule_time = ?, updated_at = ? WHERE post_id = ?")
+                .bind(sched_time_i64)
+                .bind(updated_at_i64)
+                .bind(&post.id)
+                .execute(&mut *tx)
+                .await?;
         } else {
-            sqlx::query!(
+            sqlx::query(
                 "INSERT INTO scheduled_posts (id, post_id, schedule_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                scheduled_id, post.id, sched_time_i64, created_at_i64, updated_at_i64
             )
+            .bind(&scheduled_id)
+            .bind(&post.id)
+            .bind(sched_time_i64)
+            .bind(created_at_i64)
+            .bind(updated_at_i64)
             .execute(&mut *tx)
             .await?;
         }
     } else {
         // Remove scheduled_post if schedule_time is None
-        sqlx::query!("DELETE FROM scheduled_posts WHERE post_id = ?", post.id)
+        sqlx::query("DELETE FROM scheduled_posts WHERE post_id = ?")
+            .bind(&post.id)
             .execute(&mut *tx)
             .await?;
     }
@@ -339,28 +432,30 @@ pub async fn update_post(
 
 pub async fn get_post_channels(pool: &AppPool, post_id: &str, user_id: &str) -> Result<Vec<PostChannel>, Error> {
     let sqlite_pool = pool.inner();
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT pc.post_id, pc.channel_id, pc.channel_specific_data 
         FROM post_channels pc
         INNER JOIN posts p ON pc.post_id = p.id
         WHERE pc.post_id = ? AND p.user_id = ?
         "#,
-        post_id, user_id
     )
+    .bind(post_id)
+    .bind(user_id)
     .fetch_all(sqlite_pool)
     .await?;
 
     let mut post_channels = Vec::new();
     for row in rows {
-        let channel_data = if let Some(data) = row.channel_specific_data {
+        let channel_specific_data: Option<String> = row.try_get("channel_specific_data")?;
+        let channel_data = if let Some(data) = channel_specific_data {
             Some(serde_json::from_str(&data)?)
         } else {
             None
         };
         post_channels.push(PostChannel {
-            post_id: row.post_id,
-            channel_id: row.channel_id,
+            post_id: row.try_get("post_id")?,
+            channel_id: row.try_get("channel_id")?,
             channel_specific_data: channel_data,
         });
     }
@@ -379,31 +474,34 @@ pub async fn delete_post(
     let mut tx = pool.begin().await?;
 
     // Verify post belongs to user
-    let existing = sqlx::query!(
-        "SELECT id, media_url FROM posts WHERE id = ? AND user_id = ?",
-        post_id, user_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing = sqlx::query("SELECT id, media_url FROM posts WHERE id = ? AND user_id = ?")
+        .bind(post_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
 
     if existing.is_none() {
         return Err(anyhow::anyhow!("Post not found or access denied"));
     }
 
-    let post_media_url = existing.unwrap().media_url;
+    let post_media_url: Option<String> = existing.unwrap().try_get("media_url")?;
 
     // Delete scheduled_post if it exists (CASCADE should handle this, but explicit is clearer)
-    sqlx::query!("DELETE FROM scheduled_posts WHERE post_id = ?", post_id)
+    sqlx::query("DELETE FROM scheduled_posts WHERE post_id = ?")
+        .bind(post_id)
         .execute(&mut *tx)
         .await?;
 
     // Delete post_channels (CASCADE should handle this too)
-    sqlx::query!("DELETE FROM post_channels WHERE post_id = ?", post_id)
+    sqlx::query("DELETE FROM post_channels WHERE post_id = ?")
+        .bind(post_id)
         .execute(&mut *tx)
         .await?;
 
     // Delete the post itself
-    sqlx::query!("DELETE FROM posts WHERE id = ? AND user_id = ?", post_id, user_id)
+    sqlx::query("DELETE FROM posts WHERE id = ? AND user_id = ?")
+        .bind(post_id)
+        .bind(user_id)
         .execute(&mut *tx)
         .await?;
 
@@ -414,14 +512,13 @@ pub async fn delete_post(
     if let Some(media_url) = post_media_url {
         if let Some(storage_backend) = storage {
             // Check if any other posts use this media file
-            let other_posts = sqlx::query!(
-                "SELECT COUNT(*) as count FROM posts WHERE media_url = ?",
-                media_url
-            )
-            .fetch_one(pool.inner())
-            .await?;
+            let other_posts_row = sqlx::query("SELECT COUNT(*) as count FROM posts WHERE media_url = ?")
+                .bind(&media_url)
+                .fetch_one(pool.inner())
+                .await?;
+            let other_posts_count: i64 = other_posts_row.try_get("count")?;
 
-            if other_posts.count == 0 {
+            if other_posts_count == 0 {
                 // No other posts use this file, safe to delete
                 let storage_path = crate::services::file_storage::extract_storage_path(&media_url);
                 if let Err(e) = storage_backend.delete(&storage_path).await {
@@ -500,15 +597,14 @@ pub async fn bulk_delete_posts(
     // Query each post individually to get media URLs (simpler than dynamic IN clause)
     let mut media_urls = Vec::new();
     for post_id in post_ids {
-        let row = sqlx::query!(
-            "SELECT media_url FROM posts WHERE id = ? AND user_id = ?",
-            post_id, user_id
-        )
-        .fetch_optional(pool.inner())
-        .await?;
+        let row = sqlx::query("SELECT media_url FROM posts WHERE id = ? AND user_id = ?")
+            .bind(post_id)
+            .bind(user_id)
+            .fetch_optional(pool.inner())
+            .await?;
         
         if let Some(row) = row {
-            media_urls.push(row.media_url);
+            media_urls.push(row.try_get::<Option<String>, _>("media_url")?);
         }
     }
 
@@ -545,24 +641,21 @@ pub async fn bulk_delete_posts(
 
     // Clean up orphaned media files (outside transaction)
     if let Some(storage_backend) = storage {
-        for media_url_opt in media_urls {
-            if let Some(media_url) = media_url_opt {
-                // Check if any other posts use this media file
-                let sqlite_pool = pool.inner();
-                let other_posts = sqlx::query!(
-                    "SELECT COUNT(*) as count FROM posts WHERE media_url = ?",
-                    media_url
-                )
+        for media_url in media_urls.into_iter().flatten() {
+            // Check if any other posts use this media file
+            let sqlite_pool = pool.inner();
+            let other_posts_row = sqlx::query("SELECT COUNT(*) as count FROM posts WHERE media_url = ?")
+                .bind(&media_url)
                 .fetch_one(sqlite_pool)
                 .await?;
+            let other_posts_count: i64 = other_posts_row.try_get("count")?;
 
-                if other_posts.count == 0 {
-                    // No other posts use this file, safe to delete
-                    let storage_path = crate::services::file_storage::extract_storage_path(&media_url);
-                    if let Err(e) = storage_backend.delete(&storage_path).await {
-                        tracing::warn!(?e, "Failed to delete media file from storage: {}", storage_path);
-                        // Don't fail the deletion if file cleanup fails
-                    }
+            if other_posts_count == 0 {
+                // No other posts use this file, safe to delete
+                let storage_path = crate::services::file_storage::extract_storage_path(&media_url);
+                if let Err(e) = storage_backend.delete(&storage_path).await {
+                    tracing::warn!(?e, "Failed to delete media file from storage: {}", storage_path);
+                    // Don't fail the deletion if file cleanup fails
                 }
             }
         }
@@ -661,27 +754,29 @@ pub async fn bulk_schedule_posts(
         let scheduled_id = format!("{}_scheduled", post_id);
         
         // Check if scheduled_post already exists
-        let exists = sqlx::query!(
-            "SELECT id FROM scheduled_posts WHERE post_id = ?",
-            post_id
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
+        let exists = sqlx::query("SELECT id FROM scheduled_posts WHERE post_id = ?")
+            .bind(post_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
         if exists.is_some() {
             // Update existing
-            sqlx::query!(
-                "UPDATE scheduled_posts SET schedule_time = ?, updated_at = ? WHERE post_id = ?",
-                schedule_time_i64, now, post_id
-            )
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE scheduled_posts SET schedule_time = ?, updated_at = ? WHERE post_id = ?")
+                .bind(schedule_time_i64)
+                .bind(now)
+                .bind(post_id)
+                .execute(&mut *tx)
+                .await?;
         } else {
             // Insert new
-            sqlx::query!(
+            sqlx::query(
                 "INSERT INTO scheduled_posts (id, post_id, schedule_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                scheduled_id, post_id, schedule_time_i64, now, now
             )
+            .bind(&scheduled_id)
+            .bind(post_id)
+            .bind(schedule_time_i64)
+            .bind(now)
+            .bind(now)
             .execute(&mut *tx)
             .await?;
         }
@@ -697,6 +792,7 @@ mod tests {
     use super::*;
     use sqlx::SqlitePool;
     use anyhow::Context;
+    use sqlx::Row;
     use crate::test_utils::db_fixtures;
     use crate::types::Post;
 
@@ -722,7 +818,8 @@ mod tests {
         ).await?;
 
         // Test
-        let result = get_post(&pool, post_id, user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let result = get_post(&app_pool, post_id, user_id).await?;
         
         assert!(result.is_some());
         let post = result.unwrap();
@@ -742,7 +839,8 @@ mod tests {
         let user_id = "user_1";
         db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
 
-        let result = get_post(&pool, "nonexistent", user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let result = get_post(&app_pool, "nonexistent", user_id).await?;
         assert!(result.is_none());
 
         Ok(())
@@ -772,7 +870,8 @@ mod tests {
         ).await?;
 
         // Test - user2 should not see user1's post
-        let result = get_post(&pool, post_id, user2_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let result = get_post(&app_pool, post_id, user2_id).await?;
         assert!(result.is_none());
 
         Ok(())
@@ -811,8 +910,9 @@ mod tests {
         };
 
         // Test
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let result = create_post(
-            &pool,
+            &app_pool,
             post,
             vec![channel_id.to_string()],
             vec![],
@@ -824,7 +924,8 @@ mod tests {
         assert_eq!(created.id, "post_1");
 
         // Verify in database
-        let db_post = get_post(&pool, "post_1", user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let db_post = get_post(&app_pool, "post_1", user_id).await?;
         assert!(db_post.is_some());
 
         Ok(())
@@ -864,8 +965,9 @@ mod tests {
         };
 
         // Test
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let result = create_post(
-            &pool,
+            &app_pool,
             post,
             vec![channel_id.to_string()],
             vec![],
@@ -875,16 +977,16 @@ mod tests {
         assert!(result.is_ok());
 
         // Verify scheduled_post was created
-        let scheduled = sqlx::query!(
-            "SELECT schedule_time FROM scheduled_posts WHERE post_id = ?",
-            "post_1"
-        )
-        .fetch_optional(&pool)
-        .await
-        .context("Database error")?;
+        let scheduled_row = sqlx::query("SELECT schedule_time FROM scheduled_posts WHERE post_id = ?")
+            .bind("post_1")
+            .fetch_optional(&pool)
+            .await
+            .context("Database error")?;
         
-        assert!(scheduled.is_some());
-        assert_eq!(scheduled.unwrap().schedule_time, schedule_time as i64);
+        assert!(scheduled_row.is_some());
+        let scheduled_row = scheduled_row.unwrap();
+        let scheduled_time_db: i64 = scheduled_row.try_get("schedule_time").context("Database error")?;
+        assert_eq!(scheduled_time_db, schedule_time as i64);
 
         Ok(())
     }
@@ -934,8 +1036,9 @@ mod tests {
         };
 
         // Test
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
         let result = update_post(
-            &pool,
+            &app_pool,
             updated_post,
             vec![channel_id.to_string()],
             vec![],
@@ -946,7 +1049,8 @@ mod tests {
         assert!(result.is_ok());
 
         // Verify update
-        let db_post = get_post(&pool, "post_1", user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let db_post = get_post(&app_pool, "post_1", user_id).await?;
         assert!(db_post.is_some());
         let post = db_post.unwrap();
         assert_eq!(post.caption, "New caption");
@@ -1001,7 +1105,8 @@ mod tests {
         ).await?;
 
         // Test
-        let result = list_scheduled_posts(&pool, user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let result = list_scheduled_posts(&app_pool, user_id).await?;
         
         // Should return both posts (scheduled and unscheduled)
         assert!(result.len() >= 2);
@@ -1051,7 +1156,8 @@ mod tests {
         ).await?;
 
         // Test
-        let result = get_post_channels(&pool, "post_1", user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let result = get_post_channels(&app_pool, "post_1", user_id).await?;
         
         assert_eq!(result.len(), 2);
         assert!(result.iter().any(|pc| pc.channel_id == channel1_id));
@@ -1092,28 +1198,28 @@ mod tests {
         ).await?;
 
         // Verify post exists
-        let post = get_post(&pool, post_id, user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let post = get_post(&app_pool, post_id, user_id).await?;
         assert!(post.is_some());
 
         // Delete the post
-        delete_post(&pool, post_id, user_id, None).await?;
+        delete_post(&app_pool, post_id, user_id, None).await?;
 
         // Verify post is deleted
-        let post_after = get_post(&pool, post_id, user_id).await?;
+        let post_after = get_post(&app_pool, post_id, user_id).await?;
         assert!(post_after.is_none());
 
         // Verify scheduled_post is deleted
-        let scheduled = sqlx::query!(
-            "SELECT id FROM scheduled_posts WHERE post_id = ?",
-            post_id
-        )
-        .fetch_optional(&pool)
-        .await
-        .context("Database error")?;
+        let scheduled = sqlx::query("SELECT id FROM scheduled_posts WHERE post_id = ?")
+            .bind(post_id)
+            .fetch_optional(&pool)
+            .await
+            .context("Database error")?;
         assert!(scheduled.is_none());
 
         // Verify post_channels are deleted
-        let post_channels = get_post_channels(&pool, post_id, user_id).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let post_channels = get_post_channels(&app_pool, post_id, user_id).await?;
         assert!(post_channels.is_empty());
 
         Ok(())
@@ -1143,11 +1249,12 @@ mod tests {
         ).await?;
 
         // Try to delete as user2 (should fail)
-        let result = delete_post(&pool, post_id, user2_id, None).await;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        let result = delete_post(&app_pool, post_id, user2_id, None).await;
         assert!(result.is_err());
 
         // Verify post still exists
-        let post = get_post(&pool, post_id, user1_id).await?;
+        let post = get_post(&app_pool, post_id, user1_id).await?;
         assert!(post.is_some());
 
         Ok(())
@@ -1185,7 +1292,8 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        create_post(&pool, draft_post, vec![channel_id.to_string()], vec![], None).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        create_post(&app_pool, draft_post, vec![channel_id.to_string()], vec![], None).await?;
         
         // Create a scheduled post (should not be in draft list)
         let scheduled_post = Post {
@@ -1200,10 +1308,10 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        create_post(&pool, scheduled_post, vec![channel_id.to_string()], vec![], Some(now + 3600)).await?;
+        create_post(&app_pool, scheduled_post, vec![channel_id.to_string()], vec![], Some(now + 3600)).await?;
 
         // Test - list only drafts
-        let drafts = list_draft_posts(&pool, user_id).await?;
+        let drafts = list_draft_posts(&app_pool, user_id).await?;
         
         assert_eq!(drafts.len(), 1);
         assert_eq!(drafts[0].0.id, "post_draft_1");
@@ -1245,10 +1353,11 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        create_post(&pool, post, vec![channel_id.to_string()], vec![], None).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        create_post(&app_pool, post, vec![channel_id.to_string()], vec![], None).await?;
 
         // Verify status is saved as draft
-        let retrieved = get_post(&pool, "post_1", user_id).await?;
+        let retrieved = get_post(&app_pool, "post_1", user_id).await?;
         assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().status, crate::types::PostStatus::Draft);
 
@@ -1265,10 +1374,10 @@ mod tests {
             created_at: now,
             updated_at: now + 1,
         };
-        update_post(&pool, updated, vec![channel_id.to_string()], vec![], Some(now + 3600), user_id).await?;
+        update_post(&app_pool, updated, vec![channel_id.to_string()], vec![], Some(now + 3600), user_id).await?;
 
         // Verify status changed to scheduled
-        let retrieved = get_post(&pool, "post_1", user_id).await?;
+        let retrieved = get_post(&app_pool, "post_1", user_id).await?;
         assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().status, crate::types::PostStatus::Scheduled);
 
@@ -1307,10 +1416,11 @@ mod tests {
             created_at: now,
             updated_at: now,
         };
-        create_post(&pool, draft_post, vec![channel_id.to_string()], vec![], None).await?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool.clone());
+        create_post(&app_pool, draft_post, vec![channel_id.to_string()], vec![], None).await?;
 
         // Verify it's a draft
-        let drafts = list_draft_posts(&pool, user_id).await?;
+        let drafts = list_draft_posts(&app_pool, user_id).await?;
         assert_eq!(drafts.len(), 1);
 
         // Convert to scheduled
@@ -1327,25 +1437,23 @@ mod tests {
             created_at: now,
             updated_at: now + 1,
         };
-        update_post(&pool, scheduled_post, vec![channel_id.to_string()], vec![], Some(schedule_time), user_id).await?;
+        update_post(&app_pool, scheduled_post, vec![channel_id.to_string()], vec![], Some(schedule_time), user_id).await?;
 
         // Verify it's no longer in drafts
-        let drafts_after = list_draft_posts(&pool, user_id).await?;
+        let drafts_after = list_draft_posts(&app_pool, user_id).await?;
         assert_eq!(drafts_after.len(), 0);
 
         // Verify it's scheduled
-        let retrieved = get_post(&pool, "post_1", user_id).await?;
+        let retrieved = get_post(&app_pool, "post_1", user_id).await?;
         assert!(retrieved.is_some());
         assert_eq!(retrieved.unwrap().status, crate::types::PostStatus::Scheduled);
 
         // Verify scheduled_posts entry exists
-        let scheduled = sqlx::query!(
-            "SELECT schedule_time FROM scheduled_posts WHERE post_id = ?",
-            "post_1"
-        )
-        .fetch_optional(&pool)
-        .await
-        .context("Database error")?;
+        let scheduled = sqlx::query("SELECT schedule_time FROM scheduled_posts WHERE post_id = ?")
+            .bind("post_1")
+            .fetch_optional(&pool)
+            .await
+            .context("Database error")?;
         assert!(scheduled.is_some());
 
         Ok(())
