@@ -65,23 +65,23 @@ pub async fn record_published_post(
     let updated_at_i64 = updated_at as i64;
     let published_at_i64 = published_at as i64;
     
-    sqlx::query!(
+    sqlx::query(
         r#"
         INSERT INTO published_posts 
         (id, post_id, channel_id, user_id, published_at, ig_media_id, status, error_message, retry_count, max_retries, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 3, ?, ?)
         "#,
-        id,
-        post_id,
-        channel_id,
-        user_id,
-        published_at_i64,
-        ig_media_id,
-        status,
-        error_message,
-        created_at_i64,
-        updated_at_i64
     )
+    .bind(&id)
+    .bind(post_id)
+    .bind(channel_id)
+    .bind(user_id)
+    .bind(published_at_i64)
+    .bind(ig_media_id)
+    .bind(status)
+    .bind(error_message)
+    .bind(created_at_i64)
+    .bind(updated_at_i64)
     .execute(pool.inner())
     .await?;
     
@@ -120,27 +120,27 @@ pub async fn list_published_posts(
         r#"
         SELECT id, post_id, channel_id, user_id, published_at, ig_media_id, status, error_message, retry_count, last_retry_at, next_retry_at, max_retries, created_at, updated_at
         FROM published_posts
-        WHERE user_id = ?1
+        WHERE user_id = ?
         "#
     );
     
     // Add filters
     if filters.channel_id.is_some() {
-        query_str.push_str(" AND channel_id = ?2");
+        query_str.push_str(" AND channel_id = ?");
     }
     if filters.status.is_some() {
-        query_str.push_str(" AND status = ?3");
+        query_str.push_str(" AND status = ?");
     }
     if filters.start_date.is_some() {
-        query_str.push_str(" AND published_at >= ?4");
+        query_str.push_str(" AND published_at >= ?");
     }
     if filters.end_date.is_some() {
-        query_str.push_str(" AND published_at <= ?5");
+        query_str.push_str(" AND published_at <= ?");
     }
     
     query_str.push_str(" ORDER BY published_at DESC LIMIT ? OFFSET ?");
     
-    // Build query with bindings - use positional parameters for SQLite
+    // Build query with bindings - SQLite uses ? for all parameters and binds in order
     let mut query = sqlx::query(&query_str).bind(user_id);
     
     if let Some(ch_id) = filters.channel_id.as_deref() {
@@ -204,55 +204,62 @@ pub async fn get_published_post_stats(
     let start_of_month_ts = start_of_month.and_utc().timestamp();
     
     // Get total counts
-    let total = sqlx::query!(
-        "SELECT COUNT(*) as count FROM published_posts WHERE user_id = ?",
-        user_id
-    )
-    .fetch_one(pool.inner())
-    .await?;
+    let total_row = sqlx::query("SELECT COUNT(*) as count FROM published_posts WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_one(pool.inner())
+        .await?;
+    let total: i64 = total_row.try_get("count")?;
     
-    let successful = sqlx::query!(
+    let successful_row = sqlx::query(
         "SELECT COUNT(*) as count FROM published_posts WHERE user_id = ? AND status = 'success'",
-        user_id
     )
+    .bind(user_id)
     .fetch_one(pool.inner())
     .await?;
+    let successful: i64 = successful_row.try_get("count")?;
     
-    let failed = sqlx::query!(
+    let failed_row = sqlx::query(
         "SELECT COUNT(*) as count FROM published_posts WHERE user_id = ? AND status = 'failed'",
-        user_id
     )
+    .bind(user_id)
     .fetch_one(pool.inner())
     .await?;
+    let failed: i64 = failed_row.try_get("count")?;
     
-    let today = sqlx::query!(
+    let today_row = sqlx::query(
         "SELECT COUNT(*) as count FROM published_posts WHERE user_id = ? AND published_at >= ?",
-        user_id, start_of_day_ts
     )
+    .bind(user_id)
+    .bind(start_of_day_ts)
     .fetch_one(pool.inner())
     .await?;
+    let today: i64 = today_row.try_get("count")?;
     
-    let this_week = sqlx::query!(
+    let this_week_row = sqlx::query(
         "SELECT COUNT(*) as count FROM published_posts WHERE user_id = ? AND published_at >= ?",
-        user_id, start_of_week
     )
+    .bind(user_id)
+    .bind(start_of_week)
     .fetch_one(pool.inner())
     .await?;
+    let this_week: i64 = this_week_row.try_get("count")?;
     
-    let this_month = sqlx::query!(
+    let this_month_row = sqlx::query(
         "SELECT COUNT(*) as count FROM published_posts WHERE user_id = ? AND published_at >= ?",
-        user_id, start_of_month_ts
     )
+    .bind(user_id)
+    .bind(start_of_month_ts)
     .fetch_one(pool.inner())
     .await?;
+    let this_month: i64 = this_month_row.try_get("count")?;
     
     Ok(PublishedPostStats {
-        total_published: total.count,
-        successful: successful.count,
-        failed: failed.count,
-        today: today.count,
-        this_week: this_week.count,
-        this_month: this_month.count,
+        total_published: total,
+        successful,
+        failed,
+        today,
+        this_week,
+        this_month,
     })
 }
 
@@ -262,33 +269,38 @@ pub async fn get_published_post(
     id: &str,
     user_id: &str,
 ) -> Result<Option<PublishedPost>, Error> {
-    let row = sqlx::query!(
+    let row = sqlx::query(
         r#"
         SELECT id, post_id, channel_id, user_id, published_at, ig_media_id, status, error_message, retry_count, last_retry_at, next_retry_at, max_retries, created_at, updated_at
         FROM published_posts
         WHERE id = ? AND user_id = ?
         "#,
-        id, user_id
     )
+    .bind(id)
+    .bind(user_id)
     .fetch_optional(pool.inner())
     .await?;
     
-    Ok(row.map(|r| PublishedPost {
-        id: r.id.unwrap_or_default(),
-        post_id: r.post_id,
-        channel_id: r.channel_id,
-        user_id: r.user_id,
-        published_at: r.published_at as u64,
-        ig_media_id: r.ig_media_id,
-        status: r.status,
-        error_message: r.error_message,
-        retry_count: r.retry_count.unwrap_or(0),
-        last_retry_at: r.last_retry_at.map(|t| t as u64),
-        next_retry_at: r.next_retry_at.map(|t| t as u64),
-        max_retries: r.max_retries.unwrap_or(3),
-        created_at: r.created_at as u64,
-        updated_at: r.updated_at as u64,
-    }))
+    if let Some(r) = row {
+        Ok(Some(PublishedPost {
+            id: r.try_get("id")?,
+            post_id: r.try_get("post_id")?,
+            channel_id: r.try_get("channel_id")?,
+            user_id: r.try_get("user_id")?,
+            published_at: r.try_get::<i64, _>("published_at")? as u64,
+            ig_media_id: r.try_get::<Option<String>, _>("ig_media_id")?,
+            status: r.try_get("status")?,
+            error_message: r.try_get::<Option<String>, _>("error_message")?,
+            retry_count: r.try_get::<i64, _>("retry_count")?,
+            last_retry_at: r.try_get::<Option<i64>, _>("last_retry_at")?.map(|t| t as u64),
+            next_retry_at: r.try_get::<Option<i64>, _>("next_retry_at")?.map(|t| t as u64),
+            max_retries: r.try_get::<i64, _>("max_retries")?,
+            created_at: r.try_get::<i64, _>("created_at")? as u64,
+            updated_at: r.try_get::<i64, _>("updated_at")? as u64,
+        }))
+    } else {
+        Ok(None)
+    }
 }
 
 /// Get failed posts that are ready for retry
@@ -300,7 +312,7 @@ pub async fn get_failed_posts_for_retry(
         .unwrap()
         .as_secs() as i64;
     
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT id, post_id, channel_id, user_id, published_at, ig_media_id, status, error_message, retry_count, last_retry_at, next_retry_at, max_retries, created_at, updated_at
         FROM published_posts
@@ -309,30 +321,32 @@ pub async fn get_failed_posts_for_retry(
           AND (next_retry_at IS NULL OR next_retry_at <= ?)
         ORDER BY next_retry_at ASC NULLS FIRST, published_at ASC
         "#,
-        now
     )
+    .bind(now)
     .fetch_all(pool.inner())
     .await?;
     
-    Ok(rows
+    rows
         .into_iter()
-        .map(|r| PublishedPost {
-            id: r.id.unwrap_or_default(),
-            post_id: r.post_id,
-            channel_id: r.channel_id,
-            user_id: r.user_id,
-            published_at: r.published_at as u64,
-            ig_media_id: r.ig_media_id,
-            status: r.status,
-            error_message: r.error_message,
-            retry_count: r.retry_count.unwrap_or(0),
-            last_retry_at: r.last_retry_at.map(|t| t as u64),
-            next_retry_at: r.next_retry_at.map(|t| t as u64),
-            max_retries: r.max_retries.unwrap_or(3),
-            created_at: r.created_at as u64,
-            updated_at: r.updated_at as u64,
+        .map(|r| {
+            Ok::<_, Error>(PublishedPost {
+                id: r.try_get("id")?,
+                post_id: r.try_get("post_id")?,
+                channel_id: r.try_get("channel_id")?,
+                user_id: r.try_get("user_id")?,
+                published_at: r.try_get::<i64, _>("published_at")? as u64,
+                ig_media_id: r.try_get::<Option<String>, _>("ig_media_id")?,
+                status: r.try_get("status")?,
+                error_message: r.try_get::<Option<String>, _>("error_message")?,
+                retry_count: r.try_get::<i64, _>("retry_count")?,
+                last_retry_at: r.try_get::<Option<i64>, _>("last_retry_at")?.map(|t| t as u64),
+                next_retry_at: r.try_get::<Option<i64>, _>("next_retry_at")?.map(|t| t as u64),
+                max_retries: r.try_get::<i64, _>("max_retries")?,
+                created_at: r.try_get::<i64, _>("created_at")? as u64,
+                updated_at: r.try_get::<i64, _>("updated_at")? as u64,
+            })
         })
-        .collect())
+        .collect::<Result<Vec<_>, _>>()
 }
 
 /// Update retry information for a failed post
@@ -351,21 +365,259 @@ pub async fn update_retry_info(
     let last_retry_at_i64 = last_retry_at.map(|t| t as i64);
     let next_retry_at_i64 = next_retry_at.map(|t| t as i64);
     
-    sqlx::query!(
+    sqlx::query(
         r#"
         UPDATE published_posts
         SET retry_count = ?, last_retry_at = ?, next_retry_at = ?, updated_at = ?
         WHERE id = ?
         "#,
-        retry_count,
-        last_retry_at_i64,
-        next_retry_at_i64,
-        updated_at,
-        id
     )
+    .bind(retry_count)
+    .bind(last_retry_at_i64)
+    .bind(next_retry_at_i64)
+    .bind(updated_at)
+    .bind(id)
     .execute(pool.inner())
     .await?;
     
     Ok(())
 }
 
+/// Get all failed published posts for a specific post
+pub async fn get_failed_posts_for_post(
+    pool: &AppPool,
+    post_id: &str,
+    user_id: &str,
+) -> Result<Vec<PublishedPost>, Error> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, post_id, channel_id, user_id, published_at, ig_media_id, status, error_message, retry_count, last_retry_at, next_retry_at, max_retries, created_at, updated_at
+        FROM published_posts
+        WHERE post_id = ? AND user_id = ? AND status = 'failed'
+        ORDER BY published_at DESC
+        "#,
+    )
+    .bind(post_id)
+    .bind(user_id)
+    .fetch_all(pool.inner())
+    .await?;
+    
+    rows
+        .into_iter()
+        .map(|r| {
+            Ok::<_, Error>(PublishedPost {
+                id: r.try_get("id")?,
+                post_id: r.try_get("post_id")?,
+                channel_id: r.try_get("channel_id")?,
+                user_id: r.try_get("user_id")?,
+                published_at: r.try_get::<i64, _>("published_at")? as u64,
+                ig_media_id: r.try_get::<Option<String>, _>("ig_media_id")?,
+                status: r.try_get("status")?,
+                error_message: r.try_get::<Option<String>, _>("error_message")?,
+                retry_count: r.try_get::<i64, _>("retry_count")?,
+                last_retry_at: r.try_get::<Option<i64>, _>("last_retry_at")?.map(|t| t as u64),
+                next_retry_at: r.try_get::<Option<i64>, _>("next_retry_at")?.map(|t| t as u64),
+                max_retries: r.try_get::<i64, _>("max_retries")?,
+                created_at: r.try_get::<i64, _>("created_at")? as u64,
+                updated_at: r.try_get::<i64, _>("updated_at")? as u64,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+}
+
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::SqlitePool;
+    use crate::test_utils::db_fixtures;
+    use crate::db::AppPool;
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_record_published_post_success(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+        db_fixtures::create_test_channel(&pool, "channel_1", user_id, "Channel 1", "Instagram", Some("token"), Some("ig_id")).await?;
+        db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+
+        let app_pool = AppPool::from_sqlite(pool);
+        let result = record_published_post(
+            &app_pool,
+            "post_1",
+            "channel_1",
+            user_id,
+            Some("ig_media_123"),
+            "success",
+            None,
+        ).await?;
+
+        assert_eq!(result.post_id, "post_1");
+        assert_eq!(result.channel_id, "channel_1");
+        assert_eq!(result.status, "success");
+        assert_eq!(result.ig_media_id, Some("ig_media_123".to_string()));
+        assert_eq!(result.retry_count, 0);
+
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_record_published_post_failed(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+        db_fixtures::create_test_channel(&pool, "channel_1", user_id, "Channel 1", "Instagram", Some("token"), Some("ig_id")).await?;
+        db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+
+        let app_pool = AppPool::from_sqlite(pool);
+        let result = record_published_post(
+            &app_pool,
+            "post_1",
+            "channel_1",
+            user_id,
+            None,
+            "failed",
+            Some("Network error"),
+        ).await?;
+
+        assert_eq!(result.status, "failed");
+        assert_eq!(result.error_message, Some("Network error".to_string()));
+
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_list_published_posts(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+        db_fixtures::create_test_channel(&pool, "channel_1", user_id, "Channel 1", "Instagram", Some("token"), Some("ig_id")).await?;
+        db_fixtures::create_test_channel(&pool, "channel_2", user_id, "Channel 2", "Instagram", Some("token2"), Some("ig_id2")).await?;
+        db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post 1", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+        db_fixtures::create_test_post(&pool, "post_2", user_id, None, "Test post 2", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+        db_fixtures::create_test_post(&pool, "post_3", user_id, None, "Test post 3", vec![], None, "image", vec!["channel_2".to_string()], None).await?;
+
+        let app_pool = AppPool::from_sqlite(pool.clone());
+        
+        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
+        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "success", None).await?;
+        record_published_post(&app_pool, "post_3", "channel_2", user_id, None, "failed", Some("Error")).await?;
+
+        let result = list_published_posts(&app_pool, user_id, None, None, None).await?;
+
+        assert_eq!(result.len(), 3);
+        assert!(result.iter().any(|p| p.post_id == "post_1"));
+        assert!(result.iter().any(|p| p.post_id == "post_2"));
+        assert!(result.iter().any(|p| p.post_id == "post_3"));
+
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_list_published_posts_with_filters(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+        db_fixtures::create_test_channel(&pool, "channel_1", user_id, "Channel 1", "Instagram", Some("token"), Some("ig_id")).await?;
+        db_fixtures::create_test_channel(&pool, "channel_2", user_id, "Channel 2", "Instagram", Some("token2"), Some("ig_id2")).await?;
+        db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post 1", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+        db_fixtures::create_test_post(&pool, "post_2", user_id, None, "Test post 2", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+        db_fixtures::create_test_post(&pool, "post_3", user_id, None, "Test post 3", vec![], None, "image", vec!["channel_2".to_string()], None).await?;
+
+        let app_pool = AppPool::from_sqlite(pool.clone());
+        
+        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
+        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "failed", Some("Error")).await?;
+        record_published_post(&app_pool, "post_3", "channel_2", user_id, None, "success", None).await?;
+
+        // Filter by status
+        let filters = PublishedPostFilters {
+            status: Some("success".to_string()),
+            ..Default::default()
+        };
+        let result = list_published_posts(&app_pool, user_id, None, None, Some(filters)).await?;
+
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|p| p.status == "success"));
+
+        // Filter by channel
+        let filters = PublishedPostFilters {
+            channel_id: Some("channel_1".to_string()),
+            ..Default::default()
+        };
+        let result = list_published_posts(&app_pool, user_id, None, None, Some(filters)).await?;
+
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|p| p.channel_id == "channel_1"));
+
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_get_published_post(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+        db_fixtures::create_test_channel(&pool, "channel_1", user_id, "Channel 1", "Instagram", Some("token"), Some("ig_id")).await?;
+        db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+
+        let app_pool = AppPool::from_sqlite(pool.clone());
+        let published = record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
+
+        let result = get_published_post(&app_pool, &published.id, user_id).await?;
+
+        assert!(result.is_some());
+        let post = result.unwrap();
+        assert_eq!(post.id, published.id);
+        assert_eq!(post.post_id, "post_1");
+
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_get_published_post_not_found(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+
+        let app_pool = AppPool::from_sqlite(pool);
+        let result = get_published_post(&app_pool, "nonexistent", user_id).await?;
+
+        assert!(result.is_none());
+
+        Ok(())
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn test_get_published_post_stats(pool: SqlitePool) -> anyhow::Result<()> {
+        db_fixtures::cleanup_test_db(&pool).await;
+
+        let user_id = "user_1";
+        db_fixtures::create_test_user(&pool, user_id, "test@example.com", "password").await?;
+        db_fixtures::create_test_channel(&pool, "channel_1", user_id, "Channel 1", "Instagram", Some("token"), Some("ig_id")).await?;
+        db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post 1", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+        db_fixtures::create_test_post(&pool, "post_2", user_id, None, "Test post 2", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+        db_fixtures::create_test_post(&pool, "post_3", user_id, None, "Test post 3", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
+
+        let app_pool = AppPool::from_sqlite(pool.clone());
+        
+        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
+        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "success", None).await?;
+        record_published_post(&app_pool, "post_3", "channel_1", user_id, None, "failed", Some("Error")).await?;
+
+        let stats = get_published_post_stats(&app_pool, user_id).await?;
+
+        assert_eq!(stats.total_published, 3);
+        assert_eq!(stats.successful, 2);
+        assert_eq!(stats.failed, 1);
+
+        Ok(())
+    }
+}

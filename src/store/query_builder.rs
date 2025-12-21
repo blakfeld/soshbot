@@ -24,7 +24,7 @@ impl WhereClauseBuilder {
     /// # Returns
     /// The parameter index (1-based) if a condition was added, None otherwise
     pub fn add_eq_opt<T: ToString>(&mut self, column: &str, value: Option<T>) -> Option<usize> {
-        if let Some(_) = value {
+        if value.is_some() {
             self.param_count += 1;
             self.conditions.push(format!("{} = ?", column));
             Some(self.param_count)
@@ -40,7 +40,7 @@ impl WhereClauseBuilder {
     /// # Returns
     /// The parameter index (1-based) if a condition was added, None otherwise
     pub fn add_like_opt<T: ToString>(&mut self, column: &str, value: Option<T>) -> Option<usize> {
-        if let Some(_) = value {
+        if value.is_some() {
             self.param_count += 1;
             self.conditions.push(format!("{} LIKE ?", column));
             Some(self.param_count)
@@ -56,7 +56,7 @@ impl WhereClauseBuilder {
     /// # Returns
     /// The parameter index (1-based) if a condition was added, None otherwise
     pub fn add_gte_opt<T: ToString>(&mut self, column: &str, value: Option<T>) -> Option<usize> {
-        if let Some(_) = value {
+        if value.is_some() {
             self.param_count += 1;
             self.conditions.push(format!("{} >= ?", column));
             Some(self.param_count)
@@ -72,7 +72,7 @@ impl WhereClauseBuilder {
     /// # Returns
     /// The parameter index (1-based) if a condition was added, None otherwise
     pub fn add_lte_opt<T: ToString>(&mut self, column: &str, value: Option<T>) -> Option<usize> {
-        if let Some(_) = value {
+        if value.is_some() {
             self.param_count += 1;
             self.conditions.push(format!("{} <= ?", column));
             Some(self.param_count)

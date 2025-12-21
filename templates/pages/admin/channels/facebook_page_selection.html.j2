@@ -1,0 +1,57 @@
+{% extends "layouts/base.html.j2" %}
+
+{% block title %}Select Facebook Page{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row justify-content-center">
+        <div class="col-lg-6">
+            <div class="card">
+                <div class="card-header">
+                    <h4 class="mb-0">Select Facebook Page</h4>
+                    <small class="text-muted">Choose which Facebook page to connect</small>
+                </div>
+                <div class="card-body">
+                    <form method="POST" action="/admin/channels/facebook/select-page">
+                        <input type="hidden" name="user_access_token" value="{{ user_access_token|escape }}">
+                        <input type="hidden" name="channel_name" value="{{ channel_name|escape }}">
+                        <input type="hidden" name="state" value="{{ state|escape }}">
+                        
+                        {% if !pages.is_empty() %}
+                            <div class="mb-3">
+                                <label class="form-label">Available Pages</label>
+                                <div class="list-group">
+                                    {% for page in pages %}
+                                        <label class="list-group-item">
+                                            <input type="radio" class="form-check-input me-2" 
+                                                   name="page_id" value="{{ page.id|escape }}" 
+                                                   {% if loop.first %}checked{% endif %}>
+                                            <div>
+                                                <strong>{{ page.name|escape }}</strong>
+                                                <br>
+                                                <small class="text-muted">Page ID: {{ page.id|escape }}</small>
+                                            </div>
+                                        </label>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            
+                            <div class="d-flex gap-2">
+                                <a href="/admin/channels/manage" class="btn btn-secondary">Cancel</a>
+                                <button type="submit" class="btn btn-primary">Connect Selected Page</button>
+                            </div>
+                        {% else %}
+                            <div class="alert alert-warning">
+                                <i class="bi bi-exclamation-triangle"></i>
+                                No Facebook pages found. Please ensure you have at least one page that you manage.
+                            </div>
+                            <a href="/admin/channels/manage" class="btn btn-secondary">Go Back</a>
+                        {% endif %}
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+

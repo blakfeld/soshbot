@@ -1,5 +1,4 @@
 
-pub mod channels;
 pub mod db;
 pub mod types;
 pub mod store;

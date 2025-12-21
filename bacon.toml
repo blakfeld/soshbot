@@ -107,6 +107,29 @@ background = false
 on_change_strategy = "kill_then_restart"
 # kill = ["pkill", "-TERM", "-P"]
 
+# Run the server with nginx for HTTPS support
+# This checks/starts nginx, then runs the Rust server
+# Access the app at https://localhost
+# Note: First time setup - ensure nginx.conf is in place and certs are generated
+[jobs.dev]
+command = [
+    "bash", "-c",
+    # Check if nginx is running, start if not, then run cargo
+    "if ! pgrep -x nginx > /dev/null 2>&1; then \
+        echo 'Starting nginx...'; \
+        (sudo nginx -c $(pwd)/nginx.conf 2>/dev/null && echo 'Nginx started') || \
+        echo 'Warning: Could not start nginx automatically. Start manually: sudo nginx -c $(pwd)/nginx.conf'; \
+    else \
+        echo 'Nginx is already running'; \
+    fi; \
+    cargo run --bin server"
+]
+need_stdout = true
+allow_warnings = true
+background = false
+on_change_strategy = "kill_then_restart"
+watch = ["templates/**/*.j2", "static/**/*", "nginx.conf"]
+
 # This parameterized job runs the example of your choice, as soon
 # as the code compiles.
 # Call it as
@@ -123,4 +146,5 @@ allow_warnings = true
 [keybindings]
 # alt-m = "job:my-job"
 c = "job:clippy-all" # comment this to have 'c' run clippy on only the default target
-p = "job:pedantic" 
+p = "job:pedantic"
+d = "job:dev" # Run development server with nginx 

@@ -12,6 +12,7 @@ pub struct PostFormData {
     pub tags: Option<String>,
     pub location: Option<String>,
     pub channels: Vec<String>,
+    pub channel_specific_data: std::collections::HashMap<String, serde_json::Value>, // Map of channel_id -> JSON data
     pub schedule_type: String,
     pub schedule_time: Option<String>,
     pub media_url: Option<String>,
@@ -59,7 +60,7 @@ fn parse_schedule_time(schedule_type: &str, schedule_time_str: Option<&String>) 
 
 /// Determine post status based on action and schedule time
 fn determine_post_status(action: Option<&String>, schedule_time: Option<u64>, existing_status: Option<PostStatus>) -> PostStatus {
-    if let Some(ref action_value) = action {
+    if let Some(action_value) = action {
         if action_value.as_str() == "save_draft" {
             PostStatus::Draft
         } else if schedule_time.is_some() {
@@ -107,8 +108,14 @@ pub async fn create_post(
     let schedule_time = parse_schedule_time(&form.schedule_type, form.schedule_time.as_ref());
     
     // Build channel-specific data from form
-    // TODO: Extract channel-specific fields from form (e.g., channel_2_tags)
-    let channel_specific_data = Vec::new();
+    let channel_specific_data: Vec<(String, serde_json::Value)> = form.channels
+        .iter()
+        .filter_map(|channel_id| {
+            form.channel_specific_data
+                .get(channel_id)
+                .map(|data| (channel_id.clone(), data.clone()))
+        })
+        .collect();
     
     // Determine post status based on action and schedule_time
     let post_status = determine_post_status(form.action.as_ref(), schedule_time, None);
@@ -163,7 +170,14 @@ pub async fn update_post(
     let schedule_time = parse_schedule_time(&form.schedule_type, form.schedule_time.as_ref());
     
     // Build channel-specific data from form
-    let channel_specific_data = Vec::new();
+    let channel_specific_data: Vec<(String, serde_json::Value)> = form.channels
+        .iter()
+        .filter_map(|channel_id| {
+            form.channel_specific_data
+                .get(channel_id)
+                .map(|data| (channel_id.clone(), data.clone()))
+        })
+        .collect();
     
     // Use new media_url if uploaded, otherwise keep existing
     let has_new_media = form.media_url.is_some();

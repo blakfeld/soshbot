@@ -234,16 +234,76 @@ pub struct Channel {
     pub updated_at: u64,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub enum ChannelType {
     Instagram,
-    // Twitter,
-    // Facebook,
-    // TikTok,
-    // YouTube,
-    // LinkedIn,
-    // Pinterest,
-    // Reddit,
+    Facebook,
+    X, // Twitter/X
+    Threads,
+    Mastodon,
+    Bluesky,
+}
+
+impl ChannelType {
+    /// Convert ChannelType to string representation for database storage
+    pub fn as_str(&self) -> &str {
+        match self {
+            ChannelType::Instagram => "Instagram",
+            ChannelType::Facebook => "Facebook",
+            ChannelType::X => "X",
+            ChannelType::Threads => "Threads",
+            ChannelType::Mastodon => "Mastodon",
+            ChannelType::Bluesky => "Bluesky",
+        }
+    }
+    
+    /// Parse string to ChannelType
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "Facebook" => ChannelType::Facebook,
+            "X" | "Twitter" => ChannelType::X,
+            "Threads" => ChannelType::Threads,
+            "Mastodon" => ChannelType::Mastodon,
+            "Bluesky" => ChannelType::Bluesky,
+            _ => ChannelType::Instagram, // Default to Instagram for backward compatibility
+        }
+    }
+    
+    /// Get Bootstrap icon class for this channel type
+    pub fn icon_class(&self) -> &str {
+        match self {
+            ChannelType::Instagram => "bi bi-instagram",
+            ChannelType::Facebook => "bi bi-facebook",
+            ChannelType::X => "bi bi-twitter-x",
+            ChannelType::Threads => "bi bi-threads",
+            ChannelType::Mastodon => "bi bi-mastodon",
+            ChannelType::Bluesky => "bi bi-bluesky", // May need custom icon
+        }
+    }
+    
+    /// Get display name for this channel type
+    pub fn display_name(&self) -> &str {
+        match self {
+            ChannelType::Instagram => "Instagram",
+            ChannelType::Facebook => "Facebook",
+            ChannelType::X => "X",
+            ChannelType::Threads => "Threads",
+            ChannelType::Mastodon => "Mastodon",
+            ChannelType::Bluesky => "Bluesky",
+        }
+    }
+    
+    /// Get character limit for this channel type (None = no limit)
+    pub fn character_limit(&self) -> Option<usize> {
+        match self {
+            ChannelType::Instagram => None, // Instagram has no strict limit
+            ChannelType::Facebook => None, // Facebook has no strict limit
+            ChannelType::X => Some(280), // X/Twitter standard limit
+            ChannelType::Threads => Some(500),
+            ChannelType::Mastodon => None, // Varies by instance, will be set per-channel
+            ChannelType::Bluesky => Some(300), // 300 graphemes
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Copy)]
@@ -316,18 +376,31 @@ pub struct MediaAsset {
     pub deleted_at: Option<u64>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, sqlx::FromRow)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PostTemplate {
     pub id: String,
     pub user_id: String,
     pub name: String,
     pub description: Option<String>,
-    pub caption: String, // Template with placeholders like {{date}}, {{location}}
+    pub caption: String, // Template with placeholders like {{date}}, {{location}} (fallback/default)
+    pub platform_captions: std::collections::HashMap<String, String>, // Platform-specific captions (key: channel_type, value: caption template)
     pub tags: Vec<String>, // Default tags
     pub location: Option<String>, // Default location
     pub default_channels: Vec<String>, // Default channel IDs
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+impl PostTemplate {
+    /// Get caption for a specific platform/channel type
+    /// Falls back to default caption if platform-specific caption not found
+    pub fn get_caption_for_platform(&self, channel_type: &ChannelType) -> &str {
+        let platform_key = channel_type.as_str();
+        self.platform_captions
+            .get(platform_key)
+            .map(|s| s.as_str())
+            .unwrap_or(&self.caption)
+    }
 }
 
 /// Template variable context for placeholder substitution

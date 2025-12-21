@@ -14,7 +14,7 @@
                     </a>
                 </div>
                 <div class="card-body">
-                    {% if has_channel() %}
+                    {% if has_channel %}
                         <form method="POST" action="/admin/channels/{{ channel_id()|escape }}/edit">
                             <div class="mb-3">
                                 <label for="name" class="form-label">Channel Name</label>
@@ -23,22 +23,71 @@
                             
                             <div class="mb-3">
                                 <label for="channel_type" class="form-label">Channel Type</label>
-                                <select class="form-select" id="channel_type" name="channel_type" required>
-                                    <option value="Instagram" {% if is_instagram() %}selected{% endif %}>Instagram</option>
+                                <select class="form-select" id="channel_type" name="channel_type" required disabled>
+                                    <option value="Instagram" {% if is_instagram %}selected{% endif %}>Instagram</option>
                                 </select>
+                                <small class="form-text text-muted">Channel type cannot be changed</small>
                             </div>
                             
-                            <div class="mb-3">
-                                <label for="access_token" class="form-label">Access Token</label>
-                                <input type="text" class="form-control" id="access_token" name="access_token" value="{{ access_token_value()|escape }}" placeholder="Instagram access token">
-                                <small class="form-text text-muted">Required for Instagram channels</small>
-                            </div>
+                            {% if is_instagram %}
+                                <div class="mb-3">
+                                    <label class="form-label">Instagram Connection</label>
+                                    {% if has_channel %}
+                                        {% if has_config %}
+                                        <div class="alert alert-success">
+                                            <i class="bi bi-check-circle"></i> Connected to Instagram account
+                                        </div>
+                                        {% if has_user_ig_id %}
+                                            <small class="form-text text-muted d-block">
+                                                Instagram Account ID: <code>{{ user_ig_id_value()|escape }}</code>
+                                            </small>
+                                        {% endif %}
+                                        <button type="button" class="btn btn-outline-primary mt-2" onclick="reconnectInstagram()">
+                                            <i class="bi bi-arrow-clockwise"></i> Reconnect Instagram Account
+                                        </button>
+                                        {% else %}
+                                        <div class="alert alert-warning">
+                                            <i class="bi bi-exclamation-triangle"></i> Not connected to Instagram
+                                        </div>
+                                        <button type="button" class="btn btn-primary" onclick="reconnectInstagram()">
+                                            <i class="bi bi-instagram"></i> Connect Instagram Account
+                                        </button>
+                                        {% endif %}
+                                    {% endif %}
+                                    <small class="form-text text-muted d-block mt-2">
+                                        You'll be redirected to Facebook to authorize access to your Instagram Business Account. 
+                                        Instagram Business accounts are accessed through Facebook, so you'll log in with Facebook.
+                                    </small>
+                                </div>
+                            {% endif %}
                             
-                            <div class="mb-3">
-                                <label for="user_ig_id" class="form-label">Instagram User ID</label>
-                                <input type="text" class="form-control" id="user_ig_id" name="user_ig_id" value="{{ user_ig_id_value()|escape }}" placeholder="Instagram user ID">
-                                <small class="form-text text-muted">Required for Instagram channels</small>
-                            </div>
+                            {% if is_x %}
+                                <div class="mb-3">
+                                    <label class="form-label">X (Twitter) Settings</label>
+                                    <div class="form-check form-switch">
+                                        <input class="form-check-input" type="checkbox" id="enable_threads" name="enable_threads" 
+                                               {% if enable_threads %}checked{% endif %}>
+                                        <label class="form-check-label" for="enable_threads">
+                                            <strong>Enable Thread Support</strong>
+                                        </label>
+                                    </div>
+                                    <small class="form-text text-muted d-block mt-2">
+                                        <i class="bi bi-info-circle"></i> When enabled, posts longer than 280 characters will be automatically split into connected tweet threads.
+                                    </small>
+                                </div>
+                            {% endif %}
+                            
+                            <script>
+                                function reconnectInstagram() {
+                                    const channelName = document.getElementById('name').value.trim();
+                                    if (!channelName) {
+                                        alert('Please enter a channel name first');
+                                        return;
+                                    }
+                                    // Redirect to OAuth initiation with current channel name
+                                    window.location.href = '/admin/channels/instagram/oauth?channel_name=' + encodeURIComponent(channelName);
+                                }
+                            </script>
                             
                             <div class="d-flex gap-2">
                                 <a href="/admin/channels/manage" class="btn btn-secondary">Cancel</a>

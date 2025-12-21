@@ -30,3 +30,9 @@ Cargo.lock
 # OS
 .DS_Store
 Thumbs.db
+
+# SSL Certificates (local dev only)
+certs/
+*.crt
+*.key
+*.pem

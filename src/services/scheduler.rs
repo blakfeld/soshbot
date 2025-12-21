@@ -1,8 +1,14 @@
 use crate::store::{posts, published_posts};
 use crate::types::{Post, Channel, ChannelType};
 use crate::services::instagram::InstagramService;
+use crate::services::facebook::FacebookService;
+use crate::services::threads::ThreadsService;
+use crate::services::x::XService;
+use crate::services::mastodon::MastodonService;
+use crate::services::bluesky::BlueskyService;
 use crate::db::AppPool;
 use crate::utils::timestamp;
+use sqlx::Row;
 use tracing::{info, warn, error};
 
 /// Determine if an error is transient (retryable) or permanent
@@ -68,7 +74,7 @@ pub async fn get_due_posts(pool: &AppPool) -> Result<Vec<(Post, Vec<Channel>, u6
     let now = timestamp::now();
     
     let now_i64 = now as i64;
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         r#"
         SELECT 
             p.id, p.user_id, p.media_url, p.caption, p.tags, p.location, p.media_type, p.status, p.created_at, p.updated_at,
@@ -81,8 +87,8 @@ pub async fn get_due_posts(pool: &AppPool) -> Result<Vec<(Post, Vec<Channel>, u6
         WHERE sp.schedule_time <= ?
         ORDER BY sp.schedule_time ASC
         "#,
-        now_i64
     )
+    .bind(now_i64)
     .fetch_all(pool.inner())
     .await?;
 
@@ -91,39 +97,40 @@ pub async fn get_due_posts(pool: &AppPool) -> Result<Vec<(Post, Vec<Channel>, u6
     let mut posts_map: HashMap<String, (Post, Vec<Channel>, u64)> = HashMap::new();
 
     for row in rows {
-        let post_id = row.id.as_ref().cloned().unwrap_or_default();
-        let schedule_time = row.schedule_time as u64;
+        let post_id: String = row.try_get("id")?;
+        let schedule_time: u64 = row.try_get::<i64, _>("schedule_time")? as u64;
         
         if !posts_map.contains_key(&post_id) {
-            let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
-            let status = crate::types::PostStatus::parse(&row.status);
+            let tags_json: String = row.try_get("tags")?;
+            let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+            let status_str: String = row.try_get("status")?;
+            let status = crate::types::PostStatus::parse(&status_str);
             let post = Post {
-                id: row.id.as_ref().cloned().unwrap_or_default(),
-                user_id: row.user_id,
-                media_url: row.media_url,
-                caption: row.caption,
+                id: post_id.clone(),
+                user_id: row.try_get("user_id")?,
+                media_url: row.try_get("media_url")?,
+                caption: row.try_get("caption")?,
                 tags,
-                location: row.location,
-                media_type: row.media_type,
+                location: row.try_get("location")?,
+                media_type: row.try_get("media_type")?,
                 status,
-                created_at: row.created_at as u64,
-                updated_at: row.updated_at as u64,
+                created_at: row.try_get::<i64, _>("created_at")? as u64,
+                updated_at: row.try_get::<i64, _>("updated_at")? as u64,
             };
             posts_map.insert(post_id.clone(), (post, Vec::new(), schedule_time));
         }
 
-        if let Some(channel_id) = &row.channel_id {
-            let channel_type = match row.channel_type.as_str() {
-                "Instagram" => ChannelType::Instagram,
-                _ => ChannelType::Instagram, // Default
-            };
+        let channel_id: String = row.try_get("channel_id")?;
+        if !channel_id.is_empty() {
+            let channel_type_str: String = row.try_get("channel_type")?;
+            let channel_type = ChannelType::parse(&channel_type_str);
             let channel = Channel {
-                id: channel_id.clone(),
-                user_id: row.channel_user_id.clone(),
-                name: row.channel_name.clone(),
+                id: channel_id,
+                user_id: row.try_get("channel_user_id")?,
+                name: row.try_get("channel_name")?,
                 channel_type,
-                created_at: row.channel_created_at as u64,
-                updated_at: row.channel_updated_at as u64,
+                created_at: row.try_get::<i64, _>("channel_created_at")? as u64,
+                updated_at: row.try_get::<i64, _>("channel_updated_at")? as u64,
             };
             if let Some((_, channels, _)) = posts_map.get_mut(&post_id) {
                 if !channels.iter().any(|c| c.id == channel.id) {
@@ -171,6 +178,126 @@ async fn publish_to_channel(
             
             Ok(())
         }
+        ChannelType::Facebook => {
+            let facebook_service = FacebookService::new(pool.as_sqlite().clone());
+            let fb_post_id = facebook_service.publish_post(
+                post,
+                &channel.id,
+                &post.user_id,
+                channel_data,
+            ).await?;
+            
+            // Record successful publish
+            if let Err(e) = published_posts::record_published_post(
+                pool,
+                &post.id,
+                &channel.id,
+                &post.user_id,
+                Some(&fb_post_id),
+                "success",
+                None,
+            ).await {
+                warn!(?e, "Failed to record published post in history");
+            }
+            
+            Ok(())
+        }
+        ChannelType::X => {
+            let x_service = XService::new(pool.as_sqlite().clone());
+            let tweet_id = x_service.publish_post(
+                post,
+                &channel.id,
+                &post.user_id,
+                channel_data,
+            ).await?;
+            
+            // Record successful publish
+            if let Err(e) = published_posts::record_published_post(
+                pool,
+                &post.id,
+                &channel.id,
+                &post.user_id,
+                Some(&tweet_id),
+                "success",
+                None,
+            ).await {
+                warn!(?e, "Failed to record published post in history");
+            }
+            
+            Ok(())
+        }
+        ChannelType::Threads => {
+            let threads_service = ThreadsService::new(pool.as_sqlite().clone());
+            let thread_id = threads_service.publish_post(
+                post,
+                &channel.id,
+                &post.user_id,
+                channel_data,
+            ).await?;
+            
+            // Record successful publish
+            if let Err(e) = published_posts::record_published_post(
+                pool,
+                &post.id,
+                &channel.id,
+                &post.user_id,
+                Some(&thread_id),
+                "success",
+                None,
+            ).await {
+                warn!(?e, "Failed to record published post in history");
+            }
+            
+            Ok(())
+        }
+        ChannelType::Mastodon => {
+            let mastodon_service = MastodonService::new(pool.as_sqlite().clone());
+            let status_id = mastodon_service.publish_post(
+                post,
+                &channel.id,
+                &post.user_id,
+                channel_data,
+            ).await?;
+            
+            // Record successful publish
+            if let Err(e) = published_posts::record_published_post(
+                pool,
+                &post.id,
+                &channel.id,
+                &post.user_id,
+                Some(&status_id),
+                "success",
+                None,
+            ).await {
+                warn!(?e, "Failed to record published post in history");
+            }
+            
+            Ok(())
+        }
+        ChannelType::Bluesky => {
+            let bluesky_service = BlueskyService::new(pool.as_sqlite().clone());
+            let post_uri = bluesky_service.publish_post(
+                post,
+                &channel.id,
+                &post.user_id,
+                channel_data,
+            ).await?;
+            
+            // Record successful publish
+            if let Err(e) = published_posts::record_published_post(
+                pool,
+                &post.id,
+                &channel.id,
+                &post.user_id,
+                Some(&post_uri),
+                "success",
+                None,
+            ).await {
+                warn!(?e, "Failed to record published post in history");
+            }
+            
+            Ok(())
+        }
     }
 }
 
@@ -183,7 +310,7 @@ async fn record_failed_publish_with_retry(
     error_message: &str,
 ) -> Result<(), anyhow::Error> {
     // Find the most recent failed record for this post+channel
-    let existing = sqlx::query!(
+    let existing = sqlx::query(
         r#"
         SELECT id, retry_count, max_retries
         FROM published_posts
@@ -191,8 +318,9 @@ async fn record_failed_publish_with_retry(
         ORDER BY created_at DESC
         LIMIT 1
         "#,
-        post_id, channel_id
     )
+    .bind(post_id)
+    .bind(channel_id)
     .fetch_optional(pool.inner())
     .await?;
     
@@ -200,14 +328,20 @@ async fn record_failed_publish_with_retry(
     
     if let Some(existing_record) = existing {
         // Update existing record
-        let retry_count = existing_record.retry_count.unwrap_or(0) + 1;
-        let max_retries = existing_record.max_retries.unwrap_or(3);
+        let existing_id: String = existing_record.try_get("id")?;
+        let retry_count = existing_record
+            .try_get::<Option<i64>, _>("retry_count")?
+            .unwrap_or(0)
+            + 1;
+        let max_retries = existing_record
+            .try_get::<Option<i64>, _>("max_retries")?
+            .unwrap_or(3);
         
         if retry_count < max_retries {
             let next_retry_at = calculate_next_retry_time(retry_count) as i64;
             published_posts::update_retry_info(
                 pool,
-                &existing_record.id.unwrap_or_default(),
+                &existing_id,
                 retry_count,
                 Some(now as u64),
                 Some(next_retry_at as u64),
@@ -216,7 +350,7 @@ async fn record_failed_publish_with_retry(
             // Max retries reached, don't set next_retry_at
             published_posts::update_retry_info(
                 pool,
-                &existing_record.id.unwrap_or_default(),
+                &existing_id,
                 retry_count,
                 Some(now as u64),
                 None,
@@ -252,7 +386,8 @@ async fn record_failed_publish_with_retry(
 
 /// Remove a post from scheduled_posts after publishing
 async fn mark_post_as_published(pool: &AppPool, post_id: &str) -> Result<(), anyhow::Error> {
-    sqlx::query!("DELETE FROM scheduled_posts WHERE post_id = ?", post_id)
+    sqlx::query("DELETE FROM scheduled_posts WHERE post_id = ?")
+        .bind(post_id)
         .execute(pool.inner())
         .await?;
     Ok(())
@@ -302,11 +437,9 @@ pub async fn retry_failed_posts(pool: &AppPool) -> Result<(), anyhow::Error> {
                 info!("Successfully retried post {} to channel {}", post.id, channel.id);
                 // Update status to success
                 let now = timestamp::now_i64();
-                sqlx::query!(
-                    "UPDATE published_posts SET status = 'success', updated_at = ? WHERE id = ?",
-                    now,
-                    failed_post.id
-                )
+                sqlx::query("UPDATE published_posts SET status = 'success', updated_at = ? WHERE id = ?")
+                .bind(now)
+                .bind(&failed_post.id)
                 .execute(pool.inner())
                 .await?;
             }
@@ -513,7 +646,8 @@ mod tests {
         ).await.context("Database operation failed")?;
 
         // Test
-        let result = get_due_posts(&pool).await.context("Database operation failed")?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool);
+        let result = get_due_posts(&app_pool).await.context("Database operation failed")?;
         
         // Should only return post_1
         assert_eq!(result.len(), 1);
@@ -527,7 +661,8 @@ mod tests {
         db_fixtures::cleanup_test_db(&pool).await;
 
         // Test with no scheduled posts
-        let result = get_due_posts(&pool).await.context("Database operation failed")?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool);
+        let result = get_due_posts(&app_pool).await.context("Database operation failed")?;
         assert_eq!(result.len(), 0);
 
         Ok(())
@@ -579,7 +714,8 @@ mod tests {
         ).await.context("Database operation failed")?;
 
         // Test
-        let result = get_due_posts(&pool).await.context("Database operation failed")?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool);
+        let result = get_due_posts(&app_pool).await.context("Database operation failed")?;
         
         assert_eq!(result.len(), 1);
         let (post, channels, _) = &result[0];
@@ -640,7 +776,8 @@ mod tests {
         ).await.context("Database operation failed")?;
 
         // Test
-        let result = get_due_posts(&pool).await.context("Database operation failed")?;
+        let app_pool = crate::db::AppPool::from_sqlite(pool);
+        let result = get_due_posts(&app_pool).await.context("Database operation failed")?;
         
         // Should be ordered by schedule_time ASC (earliest first)
         assert_eq!(result.len(), 2);

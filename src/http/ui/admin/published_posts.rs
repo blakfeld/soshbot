@@ -133,9 +133,7 @@ pub async fn published_posts_index(
             id: ch.id.clone(),
             name: ch.name,
             url: format!("/admin/channels/{}", ch.id),
-            icon: match ch.channel_type {
-                crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-            },
+            icon: ch.channel_type.icon_class().to_string(),
             active: params.channel.as_ref().map(|c| c == &ch.id).unwrap_or(false),
         }
     }).collect();

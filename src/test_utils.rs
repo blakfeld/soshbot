@@ -6,6 +6,7 @@ pub mod db_fixtures {
     use sqlx::SqlitePool;
     use std::time::{SystemTime, UNIX_EPOCH};
     use bcrypt;
+    use serde_json;
 
     /// Clean up test database (optional, since sqlx::test creates isolated databases)
     pub async fn cleanup_test_db(pool: &SqlitePool) {
@@ -36,18 +37,16 @@ pub mod db_fixtures {
         let name = "Test User";
         let created_at = now as i64;
         let updated_at = now as i64;
-        sqlx::query!(
-            "INSERT INTO users (id, name, email, password, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            user_id,
-            name,
-            email,
-            hashed_password,
-            created_at,
-            updated_at
-        )
-        .execute(pool)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed to create test user: {}", e))?;
+        sqlx::query("INSERT INTO users (id, name, email, password, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(user_id)
+            .bind(name)
+            .bind(email)
+            .bind(hashed_password)
+            .bind(created_at)
+            .bind(updated_at)
+            .execute(pool)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to create test user: {}", e))?;
         
         Ok(())
     }
@@ -70,15 +69,15 @@ pub mod db_fixtures {
         // Insert channel
         let created_at = now as i64;
         let updated_at = now as i64;
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO channels (id, user_id, name, channel_type, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            channel_id,
-            user_id,
-            name,
-            channel_type,
-            created_at,
-            updated_at
         )
+        .bind(channel_id)
+        .bind(user_id)
+        .bind(name)
+        .bind(channel_type)
+        .bind(created_at)
+        .bind(updated_at)
         .execute(pool)
         .await
         .map_err(|e| anyhow::anyhow!("Failed to create test channel: {}", e))?;
@@ -87,14 +86,14 @@ pub mod db_fixtures {
         if let (Some(token), Some(ig_id)) = (access_token, user_ig_id) {
             let created_at = now as i64;
             let updated_at = now as i64;
-            sqlx::query!(
+            sqlx::query(
                 "INSERT INTO channel_configs (channel_id, access_token, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                channel_id,
-                token,
-                ig_id,
-                created_at,
-                updated_at
             )
+            .bind(channel_id)
+            .bind(token)
+            .bind(ig_id)
+            .bind(created_at)
+            .bind(updated_at)
             .execute(pool)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to create channel config: {}", e))?;
@@ -104,6 +103,7 @@ pub mod db_fixtures {
     }
 
     /// Create a test post in the database
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_test_post(
         pool: &SqlitePool,
         post_id: &str,
@@ -129,19 +129,19 @@ pub mod db_fixtures {
         let updated_at = now as i64;
         // Determine status: 'scheduled' if schedule_time is provided, otherwise 'draft'
         let status = if schedule_time.is_some() { "scheduled" } else { "draft" };
-        sqlx::query!(
+        sqlx::query(
             "INSERT INTO posts (id, user_id, media_url, caption, tags, location, media_type, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            post_id,
-            user_id,
-            media_url,
-            caption,
-            tags_json,
-            location,
-            media_type,
-            status,
-            created_at,
-            updated_at
         )
+        .bind(post_id)
+        .bind(user_id)
+        .bind(media_url)
+        .bind(caption)
+        .bind(tags_json)
+        .bind(location)
+        .bind(media_type)
+        .bind(status)
+        .bind(created_at)
+        .bind(updated_at)
         .execute(&mut *tx)
         .await
         .map_err(|e| anyhow::anyhow!("Failed to insert post: {}", e))?;
@@ -151,14 +151,14 @@ pub mod db_fixtures {
         let created_at = now as i64;
         let updated_at = now as i64;
         for channel_id in &channel_ids {
-            sqlx::query!(
+            sqlx::query(
                 "INSERT INTO post_channels (post_id, channel_id, channel_specific_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                post_id,
-                channel_id,
-                empty_json,
-                created_at,
-                updated_at
             )
+            .bind(post_id)
+            .bind(channel_id)
+            .bind(empty_json)
+            .bind(created_at)
+            .bind(updated_at)
             .execute(&mut *tx)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to insert post_channel: {}", e))?;
@@ -170,14 +170,14 @@ pub mod db_fixtures {
             let schedule_time_i64 = sched_time as i64;
             let created_at = now as i64;
             let updated_at = now as i64;
-            sqlx::query!(
+            sqlx::query(
                 "INSERT INTO scheduled_posts (id, post_id, schedule_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-                scheduled_id,
-                post_id,
-                schedule_time_i64,
-                created_at,
-                updated_at
             )
+            .bind(&scheduled_id)
+            .bind(post_id)
+            .bind(schedule_time_i64)
+            .bind(created_at)
+            .bind(updated_at)
             .execute(&mut *tx)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to insert scheduled_post: {}", e))?;

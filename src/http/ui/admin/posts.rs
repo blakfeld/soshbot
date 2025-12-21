@@ -4,7 +4,7 @@ use axum::{
 };
 use askama::Template;
 use super::index::ChannelSidebar;
-use crate::store::{posts, channels};
+use crate::store::{posts, channels, published_posts};
 use crate::types::Post;
 use crate::http::context::HandlerContext;
 use crate::http::error::AppError;
@@ -36,6 +36,7 @@ async fn parse_multipart_form(
     let mut media_type = "image".to_string();
     let mut action = None;
     let mut media_asset_id = None;
+    let mut channel_specific_fields: std::collections::HashMap<String, std::collections::HashMap<String, String>> = std::collections::HashMap::new();
     
     while let Some(field) = multipart.next_field().await
         .map_err(|e| AppError::validation(&format!("Failed to read multipart field: {}", e)))? {
@@ -103,6 +104,25 @@ async fn parse_multipart_form(
                     media_asset_id = Some(asset_id);
                 }
             }
+            field_name if field_name.starts_with("channel_") && field_name.contains("_") => {
+                // Parse channel-specific fields: channel_{channelId}_{fieldName}
+                // Examples: channel_123_tags, channel_123_visibility, channel_123_spoiler_text
+                let parts: Vec<&str> = field_name.split('_').collect();
+                if parts.len() >= 3 {
+                    let channel_id = parts[1].to_string();
+                    let field_name = parts[2..].join("_"); // Handle multi-part field names
+                    
+                    let value = String::from_utf8(field_data.to_vec())
+                        .map_err(|e| AppError::validation(&format!("Invalid UTF-8 in {}: {}", field_name, e)))?;
+                    
+                    if !value.trim().is_empty() {
+                        channel_specific_fields
+                            .entry(channel_id)
+                            .or_default()
+                            .insert(field_name, value);
+                    }
+                }
+            }
             "media" => {
                 // Handle file upload
                 if !field_data.is_empty() {
@@ -147,11 +167,25 @@ async fn parse_multipart_form(
         }
     }
     
+    // Convert channel_specific_fields HashMap to JSON values
+    let channel_specific_data: std::collections::HashMap<String, serde_json::Value> = channel_specific_fields
+        .into_iter()
+        .map(|(channel_id, fields)| {
+            let json_map: serde_json::Map<String, serde_json::Value> = fields
+                .into_iter()
+                .map(|(k, v)| (k, serde_json::Value::String(v)))
+                .collect();
+            let json_value: serde_json::Value = json_map.into();
+            (channel_id, json_value)
+        })
+        .collect();
+    
     Ok(PostFormData {
         caption,
         tags,
         location,
         channels,
+        channel_specific_data,
         schedule_type,
         schedule_time,
         media_url,
@@ -161,10 +195,22 @@ async fn parse_multipart_form(
     })
 }
 
+pub struct ChannelError {
+    #[allow(dead_code)]
+    pub channel_id: String,
+    pub channel_name: String,
+    pub error_message: String,
+    pub retry_count: i64,
+    pub max_retries: i64,
+    #[allow(dead_code)]
+    pub next_retry_at: Option<u64>,
+}
+
 pub struct PostDisplay {
     pub post: Post,
     pub channels: Vec<ChannelSidebar>,
     pub scheduled_time: Option<u64>,
+    pub channel_errors: Vec<ChannelError>,
 }
 
 #[derive(Template)]
@@ -176,6 +222,16 @@ pub struct PostsIndexTemplate {
     pub all_posts: Vec<PostDisplay>,
 }
 
+/// Channel info with type and character limit for UI
+#[derive(Clone, serde::Serialize)]
+pub struct ChannelInfo {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub channel_type: String,
+    pub character_limit: Option<usize>,
+}
+
 #[derive(Template)]
 #[template(path = "pages/admin/posts/new.html.j2")]
 pub struct PostNewTemplate {
@@ -183,6 +239,7 @@ pub struct PostNewTemplate {
     pub new_channel_url: String,
     pub manage_channels_url: String,
     pub available_channels: Vec<ChannelSidebar>,
+    pub channel_info_json: String, // JSON string for JavaScript
 }
 
 #[derive(Template)]
@@ -194,6 +251,7 @@ pub struct PostEditTemplate {
     pub post: Option<PostDisplay>,
     pub available_channels: Vec<ChannelSidebar>,
     pub selected_channel_ids: Vec<String>,
+    pub channel_info_json: String, // JSON string for JavaScript
 }
 
 impl PostEditTemplate {
@@ -229,6 +287,14 @@ impl PostEditTemplate {
     pub fn is_channel_selected(&self, channel_id: &str) -> bool {
         self.selected_channel_ids.iter().any(|id| id == channel_id)
     }
+    
+    pub fn channel_errors(&self) -> &[ChannelError] {
+        self.post.as_ref().map(|p| p.channel_errors.as_slice()).unwrap_or(&[])
+    }
+    
+    pub fn has_errors(&self) -> bool {
+        self.post.as_ref().map(|p| !p.channel_errors.is_empty()).unwrap_or(false)
+    }
 }
 
 pub async fn posts_index(
@@ -236,32 +302,68 @@ pub async fn posts_index(
 ) -> Result<impl IntoResponse, AppError> {
     // Fetch all posts for user
     let posts_data = posts::list_scheduled_posts(&context.state.pool, &context.user_id).await?;
-    let all_posts: Vec<PostDisplay> = posts_data
+    
+    // Fetch all channels for error mapping
+    let all_channels = channels::list_channels(&context.state.pool, &context.user_id).await?;
+    let channel_map: std::collections::HashMap<String, String> = all_channels
         .into_iter()
-        .map(|(post, channels, scheduled_time)| {
-            let channel_sidebars: Vec<ChannelSidebar> = channels
-                .into_iter()
-                .map(|ch| {
-                    let channel_id = ch.id.clone();
-                    ChannelSidebar {
-                        id: channel_id.clone(),
-                        name: ch.name,
-                        url: format!("/admin/channels/{}", channel_id),
-                        icon: match ch.channel_type {
-                            crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-                        },
-                        active: false,
-                    }
-                })
-                .collect();
-            
-            PostDisplay {
-                post,
-                channels: channel_sidebars,
-                scheduled_time,
-            }
-        })
+        .map(|ch| (ch.id.clone(), ch.name))
         .collect();
+    
+    // Fetch errors for all posts
+    let mut all_posts: Vec<PostDisplay> = Vec::new();
+    for (post, channels, scheduled_time) in posts_data {
+        let channel_sidebars: Vec<ChannelSidebar> = channels
+            .iter()
+            .map(|ch| {
+                let channel_id = ch.id.clone();
+                ChannelSidebar {
+                    id: channel_id.clone(),
+                    name: ch.name.clone(),
+                    url: format!("/admin/channels/{}", channel_id),
+                    icon: ch.channel_type.icon_class().to_string(),
+                    active: false,
+                }
+            })
+            .collect();
+        
+        // Fetch errors for this post
+        let channel_errors = match published_posts::get_failed_posts_for_post(
+            &context.state.pool,
+            &post.id,
+            &context.user_id,
+        ).await {
+            Ok(failed_posts) => {
+                failed_posts
+                    .into_iter()
+                    .map(|pp| {
+                        let channel_name = channel_map.get(&pp.channel_id)
+                            .cloned()
+                            .unwrap_or_else(|| pp.channel_id.clone());
+                        ChannelError {
+                            channel_id: pp.channel_id,
+                            channel_name,
+                            error_message: pp.error_message.unwrap_or_else(|| "Unknown error".to_string()),
+                            retry_count: pp.retry_count,
+                            max_retries: pp.max_retries,
+                            next_retry_at: pp.next_retry_at,
+                        }
+                    })
+                    .collect()
+            }
+            Err(e) => {
+                tracing::warn!(?e, "Failed to fetch errors for post {}", post.id);
+                Vec::new()
+            }
+        };
+        
+        all_posts.push(PostDisplay {
+            post,
+            channels: channel_sidebars,
+            scheduled_time,
+            channel_errors,
+        });
+    }
 
     let template = PostsIndexTemplate {
         channels: vec![
@@ -291,17 +393,30 @@ pub async fn post_new(
     // Fetch available channels for user
     let user_channels = channels::list_channels(&context.state.pool, &context.user_id).await?;
     let available_channels: Vec<ChannelSidebar> = user_channels
-        .into_iter()
+        .iter()
         .map(|ch| ChannelSidebar {
             id: ch.id.clone(),
-            name: ch.name,
+            name: ch.name.clone(),
             url: format!("/admin/channels/{}", ch.id),
-            icon: match ch.channel_type {
-                crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-            },
+            icon: ch.channel_type.icon_class().to_string(),
             active: false,
         })
         .collect();
+
+    // Create channel info with type and character limits for JavaScript
+    let channel_info: Vec<ChannelInfo> = user_channels
+        .iter()
+        .map(|ch| ChannelInfo {
+            id: ch.id.clone(),
+            name: ch.name.clone(),
+            icon: ch.channel_type.icon_class().to_string(),
+            channel_type: ch.channel_type.as_str().to_string(),
+            character_limit: ch.channel_type.character_limit(),
+        })
+        .collect();
+    
+    let channel_info_json = serde_json::to_string(&channel_info)
+        .map_err(|e| AppError::internal(&format!("Failed to serialize channel info: {}", e)))?;
 
     let template = PostNewTemplate {
         channels: vec![
@@ -316,6 +431,7 @@ pub async fn post_new(
         new_channel_url: "/admin/channels/new".to_string(),
         manage_channels_url: "/admin/channels/manage".to_string(),
         available_channels,
+        channel_info_json,
     };
 
     let body = template
@@ -343,33 +459,111 @@ pub async fn post_edit(
     Path(post_id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
     // Fetch post from database
+    // Fetch post from database
     let post_opt = posts::get_post(&context.state.pool, &post_id, &context.user_id).await?;
     let post_channels = posts::get_post_channels(&context.state.pool, &post_id, &context.user_id).await?;
     
     let selected_channel_ids: Vec<String> = post_channels.iter().map(|pc| pc.channel_id.clone()).collect();
     
+    // Fetch channels for the post
+    let post_channels = if let Some(ref post) = post_opt {
+        posts::get_post_channels(&context.state.pool, &post.id, &context.user_id).await?
+    } else {
+        Vec::new()
+    };
+    
+    // Get channel names
+    let all_channels = channels::list_channels(&context.state.pool, &context.user_id).await?;
+    let channel_map: std::collections::HashMap<String, String> = all_channels
+        .iter()
+        .map(|ch| (ch.id.clone(), ch.name.clone()))
+        .collect();
+    
+    // Fetch errors for the post
+    let channel_errors = if let Some(ref post) = post_opt {
+        match published_posts::get_failed_posts_for_post(
+            &context.state.pool,
+            &post.id,
+            &context.user_id,
+        ).await {
+            Ok(failed_posts) => {
+                failed_posts
+                    .into_iter()
+                    .map(|pp| {
+                        let channel_name = channel_map.get(&pp.channel_id)
+                            .cloned()
+                            .unwrap_or_else(|| pp.channel_id.clone());
+                        ChannelError {
+                            channel_id: pp.channel_id,
+                            channel_name,
+                            error_message: pp.error_message.unwrap_or_else(|| "Unknown error".to_string()),
+                            retry_count: pp.retry_count,
+                            max_retries: pp.max_retries,
+                            next_retry_at: pp.next_retry_at,
+                        }
+                    })
+                    .collect()
+            }
+            Err(e) => {
+                tracing::warn!(?e, "Failed to fetch errors for post");
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    
     let post_display = post_opt.map(|post| {
-        // TODO: Fetch actual channels and convert to ChannelSidebar
-        let channels = Vec::new();
+        let channel_sidebars: Vec<ChannelSidebar> = post_channels
+            .iter()
+            .filter_map(|pc| {
+                all_channels.iter().find(|ch| ch.id == pc.channel_id).map(|ch| {
+                    ChannelSidebar {
+                        id: ch.id.clone(),
+                        name: ch.name.clone(),
+                        url: format!("/admin/channels/{}", ch.id),
+                        icon: ch.channel_type.icon_class().to_string(),
+                        active: false,
+                    }
+                })
+            })
+            .collect();
+        
         PostDisplay {
             post,
-            channels,
+            channels: channel_sidebars,
             scheduled_time: None, // TODO: Fetch scheduled time
+            channel_errors,
         }
     });
     
-    let available_channels = channels::list_channels(&context.state.pool, &context.user_id).await?
-        .into_iter()
+    let user_channels = channels::list_channels(&context.state.pool, &context.user_id).await?;
+    
+    let available_channels: Vec<ChannelSidebar> = user_channels
+        .iter()
         .map(|ch| ChannelSidebar {
             id: ch.id.clone(),
-            name: ch.name,
+            name: ch.name.clone(),
             url: format!("/admin/channels/{}", ch.id),
-            icon: match ch.channel_type {
-                crate::types::ChannelType::Instagram => "bi bi-instagram".to_string(),
-            },
+            icon: ch.channel_type.icon_class().to_string(),
             active: false,
         })
         .collect();
+    
+    // Create channel info with type and character limits for JavaScript
+    let channel_info: Vec<ChannelInfo> = user_channels
+        .iter()
+        .map(|ch| ChannelInfo {
+            id: ch.id.clone(),
+            name: ch.name.clone(),
+            icon: ch.channel_type.icon_class().to_string(),
+            channel_type: ch.channel_type.as_str().to_string(),
+            character_limit: ch.channel_type.character_limit(),
+        })
+        .collect();
+    
+    let channel_info_json = serde_json::to_string(&channel_info)
+        .map_err(|e| AppError::internal(&format!("Failed to serialize channel info: {}", e)))?;
     
     let template = PostEditTemplate {
         channels: vec![
@@ -386,6 +580,7 @@ pub async fn post_edit(
         post: post_display,
         selected_channel_ids,
         available_channels,
+        channel_info_json,
     };
 
     let body = template

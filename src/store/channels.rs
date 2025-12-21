@@ -1,30 +1,29 @@
 use crate::types::Channel;
 use crate::db::AppPool;
 use anyhow::Error;
+use sqlx::Row;
 
 pub async fn list_channels(pool: &AppPool, user_id: &str) -> Result<Vec<Channel>, Error> {
     let sqlite_pool = pool.inner();
-    let rows = sqlx::query!(
+    let rows = sqlx::query(
         "SELECT id, user_id, name, channel_type, created_at, updated_at FROM channels WHERE user_id = ? ORDER BY name",
-        user_id
     )
+    .bind(user_id)
     .fetch_all(sqlite_pool)
     .await?;
 
     let mut channels = Vec::new();
     for row in rows {
-        let channel_type = match row.channel_type.as_str() {
-            "Instagram" => crate::types::ChannelType::Instagram,
-            _ => crate::types::ChannelType::Instagram, // Default
-        };
+        let channel_type_str: String = row.try_get("channel_type")?;
+        let channel_type = crate::types::ChannelType::parse(&channel_type_str);
         
         channels.push(Channel {
-            id: row.id.unwrap_or_default(),
-            user_id: row.user_id,
-            name: row.name,
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            name: row.try_get("name")?,
             channel_type,
-            created_at: row.created_at as u64,
-            updated_at: row.updated_at as u64,
+            created_at: row.try_get::<i64, _>("created_at")? as u64,
+            updated_at: row.try_get::<i64, _>("updated_at")? as u64,
         });
     }
 
@@ -33,26 +32,25 @@ pub async fn list_channels(pool: &AppPool, user_id: &str) -> Result<Vec<Channel>
 
 pub async fn get_channel(pool: &AppPool, id: &str, user_id: &str) -> Result<Option<Channel>, Error> {
     let sqlite_pool = pool.inner();
-    let row = sqlx::query!(
+    let row = sqlx::query(
         "SELECT id, user_id, name, channel_type, created_at, updated_at FROM channels WHERE id = ? AND user_id = ?",
-        id, user_id
     )
+    .bind(id)
+    .bind(user_id)
     .fetch_optional(sqlite_pool)
     .await?;
 
     if let Some(row) = row {
-        let channel_type = match row.channel_type.as_str() {
-            "Instagram" => crate::types::ChannelType::Instagram,
-            _ => crate::types::ChannelType::Instagram,
-        };
+        let channel_type_str: String = row.try_get("channel_type")?;
+        let channel_type = crate::types::ChannelType::parse(&channel_type_str);
         
         Ok(Some(Channel {
-            id: row.id.unwrap_or_default(),
-            user_id: row.user_id,
-            name: row.name,
+            id: row.try_get("id")?,
+            user_id: row.try_get("user_id")?,
+            name: row.try_get("name")?,
             channel_type,
-            created_at: row.created_at as u64,
-            updated_at: row.updated_at as u64,
+            created_at: row.try_get::<i64, _>("created_at")? as u64,
+            updated_at: row.try_get::<i64, _>("updated_at")? as u64,
         }))
     } else {
         Ok(None)
@@ -65,27 +63,51 @@ pub async fn create_channel(
     access_token: String,
     user_ig_id: String,
 ) -> Result<Channel, Error> {
+    create_channel_with_config(pool, channel, access_token, user_ig_id, None).await
+}
+
+/// Create a channel with optional config_data
+pub async fn create_channel_with_config(
+    pool: &AppPool,
+    channel: Channel,
+    access_token: String,
+    user_ig_id: String,
+    config_data: Option<serde_json::Value>,
+) -> Result<Channel, Error> {
     let mut tx = pool.begin().await?;
 
     // Insert channel
     let created_at_i64 = channel.created_at as i64;
     let updated_at_i64 = channel.updated_at as i64;
-    let channel_type_str = match channel.channel_type {
-        crate::types::ChannelType::Instagram => "Instagram",
-    };
+    let channel_type_str = channel.channel_type.as_str();
     
-    sqlx::query!(
+    sqlx::query(
         "INSERT INTO channels (id, user_id, name, channel_type, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-        channel.id, channel.user_id, channel.name, channel_type_str, created_at_i64, updated_at_i64
     )
+    .bind(&channel.id)
+    .bind(&channel.user_id)
+    .bind(&channel.name)
+    .bind(channel_type_str)
+    .bind(created_at_i64)
+    .bind(updated_at_i64)
     .execute(&mut *tx)
     .await?;
 
     // Insert channel config
-    sqlx::query!(
-        "INSERT INTO channel_configs (channel_id, access_token, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-        channel.id, access_token, user_ig_id, created_at_i64, updated_at_i64
+    let config_data_str = config_data
+        .map(|v| serde_json::to_string(&v))
+        .transpose()?
+        .unwrap_or_else(|| "{}".to_string());
+    
+    sqlx::query(
+        "INSERT INTO channel_configs (channel_id, access_token, user_id, config_data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
+    .bind(&channel.id)
+    .bind(access_token)
+    .bind(user_ig_id)
+    .bind(config_data_str)
+    .bind(created_at_i64)
+    .bind(updated_at_i64)
     .execute(&mut *tx)
     .await?;
 
@@ -98,17 +120,17 @@ pub async fn update_channel(
     channel: Channel,
     access_token: Option<String>,
     user_ig_id: Option<String>,
+    config_data: Option<serde_json::Value>,
     user_id: &str,
 ) -> Result<Channel, Error> {
     let mut tx = pool.begin().await?;
 
     // Verify channel belongs to user
-    let existing = sqlx::query!(
-        "SELECT id FROM channels WHERE id = ? AND user_id = ?",
-        channel.id, user_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
+    let existing = sqlx::query("SELECT id FROM channels WHERE id = ? AND user_id = ?")
+        .bind(&channel.id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
 
     if existing.is_none() {
         return Err(anyhow::anyhow!("Channel not found or access denied"));
@@ -116,23 +138,41 @@ pub async fn update_channel(
 
     // Update channel
     let updated_at_i64 = channel.updated_at as i64;
-    let channel_type_str = match channel.channel_type {
-        crate::types::ChannelType::Instagram => "Instagram",
-    };
+    let channel_type_str = channel.channel_type.as_str();
     
-    sqlx::query!(
+    sqlx::query(
         "UPDATE channels SET name = ?, channel_type = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-        channel.name, channel_type_str, updated_at_i64, channel.id, user_id
     )
+    .bind(&channel.name)
+    .bind(channel_type_str)
+    .bind(updated_at_i64)
+    .bind(&channel.id)
+    .bind(user_id)
     .execute(&mut *tx)
     .await?;
 
     // Update channel config if provided
     if let (Some(token), Some(ig_id)) = (access_token, user_ig_id) {
-        sqlx::query!(
+        sqlx::query(
             "UPDATE channel_configs SET access_token = ?, user_id = ?, updated_at = ? WHERE channel_id = ?",
-            token, ig_id, updated_at_i64, channel.id
         )
+        .bind(token)
+        .bind(ig_id)
+        .bind(updated_at_i64)
+        .bind(&channel.id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    
+    // Update config_data if provided
+    if let Some(config) = config_data {
+        let config_data_str = serde_json::to_string(&config)?;
+        sqlx::query(
+            "UPDATE channel_configs SET config_data = ?, updated_at = ? WHERE channel_id = ?",
+        )
+        .bind(config_data_str)
+        .bind(updated_at_i64)
+        .bind(&channel.id)
         .execute(&mut *tx)
         .await?;
     }
@@ -144,7 +184,9 @@ pub async fn update_channel(
 pub async fn delete_channel(pool: &AppPool, channel_id: &str, user_id: &str) -> Result<(), Error> {
     let sqlite_pool = pool.inner();
     // Channel configs and post_channels will be deleted via CASCADE
-    sqlx::query!("DELETE FROM channels WHERE id = ? AND user_id = ?", channel_id, user_id)
+    sqlx::query("DELETE FROM channels WHERE id = ? AND user_id = ?")
+        .bind(channel_id)
+        .bind(user_id)
         .execute(sqlite_pool)
         .await?;
     Ok(())
@@ -156,20 +198,58 @@ pub async fn get_channel_config(
     user_id: &str,
 ) -> Result<Option<(String, String)>, Error> {
     let sqlite_pool = pool.inner();
-    let row = sqlx::query!(
+    let row = sqlx::query(
         r#"
         SELECT cc.access_token, cc.user_id 
         FROM channel_configs cc
         INNER JOIN channels c ON cc.channel_id = c.id
         WHERE cc.channel_id = ? AND c.user_id = ?
         "#,
-        channel_id, user_id
     )
+    .bind(channel_id)
+    .bind(user_id)
     .fetch_optional(sqlite_pool)
     .await?;
 
     if let Some(row) = row {
-        Ok(Some((row.access_token, row.user_id)))
+        Ok(Some((row.try_get("access_token")?, row.try_get("user_id")?)))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Get channel config_data JSON field
+pub async fn get_channel_config_data(
+    pool: &AppPool,
+    channel_id: &str,
+    user_id: &str,
+) -> Result<Option<serde_json::Value>, Error> {
+    let sqlite_pool = pool.inner();
+    let row = sqlx::query(
+        r#"
+        SELECT cc.config_data 
+        FROM channel_configs cc
+        INNER JOIN channels c ON cc.channel_id = c.id
+        WHERE cc.channel_id = ? AND c.user_id = ?
+        "#,
+    )
+    .bind(channel_id)
+    .bind(user_id)
+    .fetch_optional(sqlite_pool)
+    .await?;
+
+    if let Some(row) = row {
+        let config_data_str: Option<String> = row.try_get("config_data")?;
+        if let Some(config_str) = config_data_str {
+            if config_str.is_empty() || config_str == "{}" {
+                Ok(Some(serde_json::json!({})))
+            } else {
+                let config: serde_json::Value = serde_json::from_str(&config_str)?;
+                Ok(Some(config))
+            }
+        } else {
+            Ok(Some(serde_json::json!({})))
+        }
     } else {
         Ok(None)
     }
@@ -188,13 +268,11 @@ pub async fn verify_channel_ownership(
     let sqlite_pool = pool.inner();
     // Verify each channel belongs to the user
     for channel_id in channel_ids {
-        let exists = sqlx::query!(
-            "SELECT id FROM channels WHERE id = ? AND user_id = ?",
-            channel_id,
-            user_id
-        )
-        .fetch_optional(sqlite_pool)
-        .await?;
+        let exists = sqlx::query("SELECT id FROM channels WHERE id = ? AND user_id = ?")
+            .bind(channel_id)
+            .bind(user_id)
+            .fetch_optional(sqlite_pool)
+            .await?;
 
         if exists.is_none() {
             return Err(anyhow::anyhow!(
@@ -427,6 +505,7 @@ mod tests {
             updated_channel,
             Some("new_token".to_string()),
             Some("new_ig_id".to_string()),
+            None,
             user_id,
         ).await;
 

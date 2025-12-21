@@ -71,8 +71,10 @@ mod tests {
 
     #[test]
     fn test_substitute_date() {
-        let mut vars = TemplateVariables::default();
-        vars.date = Some("2024-12-20".to_string());
+        let vars = TemplateVariables {
+            date: Some("2024-12-20".to_string()),
+            ..Default::default()
+        };
         
         let template = "Today is {{date}}";
         let result = substitute_placeholders(template, &vars);
@@ -81,8 +83,10 @@ mod tests {
 
     #[test]
     fn test_substitute_time() {
-        let mut vars = TemplateVariables::default();
-        vars.time = Some("14:30".to_string());
+        let vars = TemplateVariables {
+            time: Some("14:30".to_string()),
+            ..Default::default()
+        };
         
         let template = "The time is {{time}}";
         let result = substitute_placeholders(template, &vars);
@@ -91,8 +95,10 @@ mod tests {
 
     #[test]
     fn test_substitute_datetime() {
-        let mut vars = TemplateVariables::default();
-        vars.datetime = Some("2024-12-20 14:30".to_string());
+        let vars = TemplateVariables {
+            datetime: Some("2024-12-20 14:30".to_string()),
+            ..Default::default()
+        };
         
         let template = "Posted at {{datetime}}";
         let result = substitute_placeholders(template, &vars);
@@ -101,8 +107,10 @@ mod tests {
 
     #[test]
     fn test_substitute_location() {
-        let mut vars = TemplateVariables::default();
-        vars.location = Some("New York".to_string());
+        let vars = TemplateVariables {
+            location: Some("New York".to_string()),
+            ..Default::default()
+        };
         
         let template = "Check out {{location}}!";
         let result = substitute_placeholders(template, &vars);
@@ -111,9 +119,13 @@ mod tests {
 
     #[test]
     fn test_substitute_custom() {
-        let mut vars = TemplateVariables::default();
-        vars.custom.insert("product".to_string(), "Widget Pro".to_string());
-        vars.custom.insert("price".to_string(), "$99".to_string());
+        let mut custom = std::collections::HashMap::new();
+        custom.insert("product".to_string(), "Widget Pro".to_string());
+        custom.insert("price".to_string(), "$99".to_string());
+        let vars = TemplateVariables {
+            custom,
+            ..Default::default()
+        };
         
         let template = "Buy {{product}} for {{price}} today!";
         let result = substitute_placeholders(template, &vars);
@@ -122,9 +134,11 @@ mod tests {
 
     #[test]
     fn test_multiple_placeholders() {
-        let mut vars = TemplateVariables::default();
-        vars.date = Some("2024-12-20".to_string());
-        vars.location = Some("Paris".to_string());
+        let vars = TemplateVariables {
+            date: Some("2024-12-20".to_string()),
+            location: Some("Paris".to_string()),
+            ..Default::default()
+        };
         
         let template = "On {{date}}, I visited {{location}}. It was amazing!";
         let result = substitute_placeholders(template, &vars);
