@@ -67,7 +67,9 @@
             </span>
             <div class="post-actions">
                 {% if post.scheduled_time.is_some() %}
-                    <a href="/admin/posts/{{ post.post.id }}/publish" class="btn btn-sm btn-primary">Publish Now</a>
+                    <form action="/admin/posts/{{ post.post.id }}/publish" method="post" class="d-inline">
+                        <button type="submit" class="btn btn-sm btn-primary">Publish Now</button>
+                    </form>
                 {% endif %}
             </div>
         </div>

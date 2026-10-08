@@ -88,7 +88,7 @@
         --bg-secondary: #1e293b;
         --bg-tertiary: #334155;
         
-        /* Text Colors */
+        /* Text Colors - improved contrast */
         --text-primary: #f1f5f9;
         --text-secondary: #cbd5e1;
         --text-tertiary: #94a3b8;
@@ -116,11 +116,13 @@
         /* Buttons */
         --btn-secondary-bg: #334155;
         --btn-secondary-hover: #475569;
+        --btn-primary-bg: #2563eb;
+        --btn-primary-hover: #3b82f6;
         
-        /* Primary blue adjustments for dark mode */
-        --primary-blue: #42a5f5;
-        --primary-blue-hover: #64b5f6;
-        --primary-blue-subtle: rgba(30, 136, 229, 0.2);
+        /* Primary blue adjustments for dark mode - slightly muted */
+        --primary-blue: #3b82f6;
+        --primary-blue-hover: #60a5fa;
+        --primary-blue-subtle: rgba(37, 99, 235, 0.2);
     }
 }
 
@@ -595,6 +597,7 @@ body {
     border-radius: var(--border-radius-lg);
     box-shadow: var(--card-shadow);
     transition: all 0.2s ease;
+    color: var(--text-primary);
 }
 
 .card:hover {
@@ -612,10 +615,12 @@ body {
     border-bottom: 1px solid var(--card-border);
     padding: 1.25rem 1.5rem;
     font-weight: 600;
+    color: var(--text-primary);
 }
 
 .card-body {
     padding: 1.5rem;
+    color: var(--text-primary);
 }
 
 /* ========================================
@@ -667,6 +672,32 @@ body {
     color: var(--text-on-primary);
 }
 
+.btn-outline-secondary {
+    border-color: var(--border-color);
+    color: var(--text-secondary);
+    background: transparent;
+}
+
+.btn-outline-secondary:hover {
+    background-color: var(--sidebar-hover);
+    border-color: var(--border-color-hover);
+    color: var(--text-primary);
+}
+
+/* Dark mode: Settings button - ensure visible contrast */
+@media (prefers-color-scheme: dark) {
+    .btn-outline-secondary {
+        border-color: var(--slate-500);
+        color: var(--slate-300);
+    }
+
+    .btn-outline-secondary:hover {
+        background-color: rgba(148, 163, 184, 0.15);
+        border-color: var(--slate-400);
+        color: var(--text-primary);
+    }
+}
+
 .btn-outline-danger {
     border-color: var(--error);
     color: var(--error);
@@ -677,6 +708,19 @@ body {
     background-color: var(--error);
     border-color: var(--error);
     color: var(--text-on-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+    .btn-outline-danger {
+        border-color: #dc2626;
+        color: #f87171;
+    }
+
+    .btn-outline-danger:hover {
+        background-color: #b91c1c;
+        border-color: #b91c1c;
+        color: var(--text-on-primary);
+    }
 }
 
 .btn-link {
@@ -726,6 +770,43 @@ body {
 .bg-danger {
     background-color: var(--error) !important;
     color: var(--text-on-primary);
+}
+
+.bg-info {
+    background-color: var(--info) !important;
+    color: var(--text-on-primary);
+}
+
+.bg-purple {
+    background-color: #8b5cf6 !important;
+    color: var(--text-on-primary);
+}
+
+/* Dark mode: muted badge colors for reduced eye strain */
+@media (prefers-color-scheme: dark) {
+    .bg-danger {
+        background-color: #c2410c !important; /* Muted red/orange */
+    }
+
+    .bg-info {
+        background-color: #0e7490 !important; /* Muted teal */
+    }
+
+    .bg-success {
+        background-color: #059669 !important; /* Muted emerald */
+    }
+
+    .bg-warning {
+        background-color: #d97706 !important; /* Muted amber */
+    }
+
+    .bg-purple {
+        background-color: #7c3aed !important; /* Muted violet */
+    }
+
+    .bg-primary {
+        background-color: #2563eb !important; /* Muted blue */
+    }
 }
 
 /* ========================================
@@ -868,12 +949,38 @@ input[type="file"]::-webkit-file-upload-button:hover {
 }
 
 .table tbody td {
+    color: var(--text-primary);
     border-bottom: 1px solid var(--border-color);
     padding: 1rem;
 }
 
+.table tbody td .fw-bold {
+    color: var(--text-primary) !important;
+}
+
 .table-hover tbody tr:hover {
     background-color: var(--sidebar-hover);
+}
+
+/* Dark mode: table improvements - better contrast for secondary text */
+@media (prefers-color-scheme: dark) {
+    .table thead th {
+        color: var(--slate-400);
+    }
+
+    .table tbody td,
+    .table tbody td .fw-bold,
+    .card .table tbody td {
+        color: var(--text-primary) !important;
+    }
+
+    .table tbody td .text-muted {
+        color: var(--slate-400) !important;
+    }
+
+    .table-hover tbody tr:hover {
+        background-color: rgba(51, 65, 85, 0.5);
+    }
 }
 
 /* ========================================
@@ -1057,6 +1164,16 @@ button, a, input, select, textarea {
 .form-group, .mb-3 {
     margin-bottom: 1rem;
 }
+
+/* ========================================
+   Image Cropper (Cropper.js)
+   ======================================== */
+.image-cropper-container .cropper-container,
+.image-cropper-container .cropper-container * {
+    /* Disable global transitions on cropper - they interfere with drag/zoom/rotate */
+    transition: none !important;
+}
+
 
 /* ========================================
    Schedule Button Group

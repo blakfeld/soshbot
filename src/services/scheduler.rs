@@ -40,7 +40,7 @@ fn is_transient_error(error: &anyhow::Error) -> bool {
     // - Forbidden (403) - permission denied
     // - Not Found (404) - resource doesn't exist
     // - Bad Request (400) - invalid request format
-    // - Media errors
+    // - Media errors (missing media URL, etc.)
     
     if error_str.contains("unauthorized") ||
        error_str.contains("forbidden") ||
@@ -48,6 +48,8 @@ fn is_transient_error(error: &anyhow::Error) -> bool {
        error_str.contains("bad request") ||
        error_str.contains("invalid") ||
        error_str.contains("media") ||
+       error_str.contains("no media") ||
+       error_str.contains("media url") ||
        error_str.contains("401") ||
        error_str.contains("403") ||
        error_str.contains("404") ||
@@ -69,11 +71,13 @@ fn calculate_next_retry_time(retry_count: i64) -> u64 {
     timestamp::now() + delay
 }
 
-/// Get posts that are due to be published (schedule_time <= now)
+/// Get posts that are due to be published (schedule_time <= now).
+/// Only returns posts that have at least one channel in post_channels (INNER JOIN).
+/// Posts in scheduled_posts with no channels are skipped and never published.
 pub async fn get_due_posts(pool: &AppPool) -> Result<Vec<(Post, Vec<Channel>, u64)>, anyhow::Error> {
     let now = timestamp::now();
-    
     let now_i64 = now as i64;
+
     let rows = sqlx::query(
         r#"
         SELECT 
@@ -172,6 +176,7 @@ async fn publish_to_channel(
                 Some(&ig_media_id),
                 "success",
                 None,
+                false,
             ).await {
                 warn!(?e, "Failed to record published post in history");
             }
@@ -196,6 +201,7 @@ async fn publish_to_channel(
                 Some(&fb_post_id),
                 "success",
                 None,
+                false,
             ).await {
                 warn!(?e, "Failed to record published post in history");
             }
@@ -220,6 +226,7 @@ async fn publish_to_channel(
                 Some(&tweet_id),
                 "success",
                 None,
+                false,
             ).await {
                 warn!(?e, "Failed to record published post in history");
             }
@@ -244,6 +251,7 @@ async fn publish_to_channel(
                 Some(&thread_id),
                 "success",
                 None,
+                false,
             ).await {
                 warn!(?e, "Failed to record published post in history");
             }
@@ -268,6 +276,7 @@ async fn publish_to_channel(
                 Some(&status_id),
                 "success",
                 None,
+                false,
             ).await {
                 warn!(?e, "Failed to record published post in history");
             }
@@ -292,6 +301,7 @@ async fn publish_to_channel(
                 Some(&post_uri),
                 "success",
                 None,
+                false,
             ).await {
                 warn!(?e, "Failed to record published post in history");
             }
@@ -369,6 +379,7 @@ async fn record_failed_publish_with_retry(
             None,
             "failed",
             Some(error_message),
+            false, // transient failure - will be retried
         ).await?;
         
         // Update with retry info
@@ -494,6 +505,25 @@ pub async fn process_due_posts(pool: &AppPool) -> Result<(), anyhow::Error> {
     let due_posts = get_due_posts(pool).await?;
 
     if due_posts.is_empty() {
+        // Log at trace to avoid spam; when debugging, use RUST_LOG=soshbot::services::scheduler=trace
+        tracing::trace!("Scheduler: no posts due for publishing");
+
+        // If we have scheduled posts with no channels, warn (helps diagnose "scheduler not picking up" issues)
+        let orphan_count: (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM scheduled_posts sp
+             WHERE sp.schedule_time <= ?
+             AND NOT EXISTS (SELECT 1 FROM post_channels pc WHERE pc.post_id = sp.post_id)",
+        )
+        .bind(timestamp::now() as i64)
+        .fetch_one(pool.inner())
+        .await
+        .unwrap_or((0,));
+        if orphan_count.0 > 0 {
+            warn!(
+                count = orphan_count.0,
+                "Scheduled posts have no channels selected - scheduler cannot publish them. Edit each post and select at least one channel."
+            );
+        }
         return Ok(());
     }
 
@@ -534,7 +564,7 @@ pub async fn process_due_posts(pool: &AppPool) -> Result<(), anyhow::Error> {
                             warn!(?record_err, "Failed to record failed publish with retry info");
                         }
                     } else {
-                        // Permanent error - just record it, no retry
+                        // Permanent error - record it with no_retry so scheduler won't retry
                         if let Err(record_err) = published_posts::record_published_post(
                             pool,
                             &post.id,
@@ -543,6 +573,7 @@ pub async fn process_due_posts(pool: &AppPool) -> Result<(), anyhow::Error> {
                             None,
                             "failed",
                             Some(&error_msg),
+                            true, // no_retry - don't retry permanent errors (e.g. "no media url")
                         ).await {
                             warn!(?record_err, "Failed to record failed publish in history");
                         }
@@ -569,18 +600,27 @@ pub async fn process_due_posts(pool: &AppPool) -> Result<(), anyhow::Error> {
 /// Start the scheduler task that runs periodically
 pub async fn start_scheduler(pool: AppPool) {
     info!("Starting scheduler service");
-    
+
     tokio::spawn(async move {
+        // Run immediately on startup so recently scheduled posts don't wait up to 60s
+        if let Err(e) = process_due_posts(&pool).await {
+            error!(?e, "Error processing due posts (startup)");
+        }
+        if let Err(e) = retry_failed_posts(&pool).await {
+            error!(?e, "Error retrying failed posts (startup)");
+        }
+
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60)); // Check every minute
-        
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
             interval.tick().await;
-            
+
             // Process due posts
             if let Err(e) = process_due_posts(&pool).await {
                 error!(?e, "Error processing due posts");
             }
-            
+
             // Retry failed posts
             if let Err(e) = retry_failed_posts(&pool).await {
                 error!(?e, "Error retrying failed posts");

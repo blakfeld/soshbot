@@ -82,11 +82,9 @@ impl InstagramOAuthConfig {
             }
         }
         
-        // Remove any trailing slashes (Instagram OAuth is strict about this)
-        redirect_uri = redirect_uri.trim_end_matches('/').to_string();
-        if redirect_uri.ends_with("/admin/channels/instagram/oauth/callback/") {
-            redirect_uri = redirect_uri.trim_end_matches('/').to_string();
-        }
+        // Preserve exact format - Meta Dashboard may add a trailing slash to URIs,
+        // so we must match whatever is shown in the OAuth redirect URIs list exactly.
+        // Do NOT strip trailing slashes; use the value as configured.
         
         // Log the final redirect URI for debugging
         info!("Using redirect URI: {}", redirect_uri);

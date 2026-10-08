@@ -430,6 +430,75 @@ pub async fn update_post(
     Ok(post)
 }
 
+/// Schedule a post for immediate publishing (Publish Now).
+/// Adds/updates the post in scheduled_posts with schedule_time=now and sets status to scheduled.
+pub async fn schedule_post_now(pool: &AppPool, post_id: &str, user_id: &str) -> Result<(), Error> {
+    let now = crate::utils::timestamp::now_i64();
+
+    // Verify post has at least one channel (scheduler won't pick up posts with no channels)
+    let channel_count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM post_channels WHERE post_id = ?")
+        .bind(post_id)
+        .fetch_one(pool.inner())
+        .await?;
+    if channel_count.0 == 0 {
+        return Err(anyhow::anyhow!(
+            "Post has no channels. Edit the post and select at least one channel to publish to."
+        ));
+    }
+
+    // Verify post exists and belongs to user
+    let existing = sqlx::query("SELECT id, created_at FROM posts WHERE id = ? AND user_id = ?")
+        .bind(post_id)
+        .bind(user_id)
+        .fetch_optional(pool.inner())
+        .await?;
+
+    let (_, created_at_i64) = match existing {
+        Some(row) => (
+            row.try_get::<String, _>("id")?,
+            row.try_get::<i64, _>("created_at")?,
+        ),
+        None => return Err(anyhow::anyhow!("Post not found or access denied")),
+    };
+
+    // Update post status to scheduled
+    sqlx::query("UPDATE posts SET status = 'scheduled', updated_at = ? WHERE id = ? AND user_id = ?")
+        .bind(now)
+        .bind(post_id)
+        .bind(user_id)
+        .execute(pool.inner())
+        .await?;
+
+    // Insert or update scheduled_posts
+    let scheduled_id = format!("{}_scheduled", post_id);
+    let exists = sqlx::query("SELECT id FROM scheduled_posts WHERE post_id = ?")
+        .bind(post_id)
+        .fetch_optional(pool.inner())
+        .await?;
+
+    if exists.is_some() {
+        sqlx::query("UPDATE scheduled_posts SET schedule_time = ?, updated_at = ? WHERE post_id = ?")
+            .bind(now)
+            .bind(now)
+            .bind(post_id)
+            .execute(pool.inner())
+            .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO scheduled_posts (id, post_id, schedule_time, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&scheduled_id)
+        .bind(post_id)
+        .bind(now)
+        .bind(created_at_i64)
+        .bind(now)
+        .execute(pool.inner())
+        .await?;
+    }
+
+    Ok(())
+}
+
 pub async fn get_post_channels(pool: &AppPool, post_id: &str, user_id: &str) -> Result<Vec<PostChannel>, Error> {
     let sqlite_pool = pool.inner();
     let rows = sqlx::query(

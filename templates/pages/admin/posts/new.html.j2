@@ -2,6 +2,10 @@
 
 {% block title %}New Post{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.css">
+{% endblock %}
+
 {% block content %}
 <div class="container-fluid">
     <div class="row">
@@ -23,7 +27,7 @@
                         <div class="mb-3">
                             <label for="caption" class="form-label">Caption</label>
                             <textarea class="form-control" id="caption" name="caption" rows="5" required></textarea>
-                            <script type="application/json" id="channel-info-data">{{ channel_info_json|escape }}</script>
+                            <script type="application/json" id="channel-info-data">{{ channel_info_json|safe }}</script>
                         </div>
                         
                         <div class="mb-3">
@@ -379,6 +383,7 @@
     </div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.js"></script>
 <script src="/static/scripts/image-cropper.js"></script>
 <script src="/static/scripts/character-counter.js"></script>
 <script>

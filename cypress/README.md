@@ -59,11 +59,52 @@ npm test
 - Delete channel
 - Form validation
 
+### Forms and Buttons Tests (`forms-and-buttons.cy.js`)
+- Post form interactions
+- Channel form interactions
+- Button functionality (Back, Cancel, Navigation)
+- Form validation across all forms
+- Dropdown menus
+- Filter buttons
+- Schedule time input visibility
+- Channel-specific settings
+
 ### Published Posts Tests (`published-posts.cy.js`)
 - Published posts list
 - Statistics display
 - Filtering (All, Successful, Failed)
 - Retry functionality for failed posts
+
+### Media Management Tests (`media.cy.js`)
+- Media library page
+- Upload media modal
+- Filter media by type (images/videos)
+- View and delete media
+- Media metadata display
+- Reference count tracking
+
+### Templates Management Tests (`templates.cy.js`)
+- Templates list page
+- Create new template
+- Edit existing template
+- Use template to create post
+- Delete template
+- Platform-specific caption fields
+- Template preview functionality
+
+### Channel Posts Tests (`channel-posts.cy.js`)
+- View posts for a specific channel
+- Channel-specific post management
+- Navigation from sidebar
+- Post status display per channel
+
+### Bulk Operations Tests (`bulk-operations.cy.js`)
+- Bulk actions toolbar
+- Select all functionality
+- Bulk delete posts
+- Bulk status update
+- Bulk schedule posts
+- Selection management
 
 ## Test Data
 

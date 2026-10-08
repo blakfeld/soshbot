@@ -12,7 +12,7 @@ use crate::http::middleware::require_auth;
 use crate::http::state::AppState;
 use self::index::index;
 use self::posts::{
-    posts_index, post_new, post_create, post_edit, post_update, post_delete,
+    posts_index, post_new, post_create, post_edit, post_update, post_delete, post_publish_now,
     bulk_delete_posts_handler, bulk_update_status_handler, bulk_schedule_posts_handler,
 };
 use self::channels::{
@@ -41,6 +41,7 @@ pub fn admin_routes(state: AppState) -> Router {
         .route("/posts/new", get(post_new).post(post_create))
         .route("/posts/{id}/edit", get(post_edit).post(post_update))
         .route("/posts/{id}/delete", post(post_delete))
+        .route("/posts/{id}/publish", post(post_publish_now))
         .route("/posts/bulk/delete", post(bulk_delete_posts_handler))
         .route("/posts/bulk/status", post(bulk_update_status_handler))
         .route("/posts/bulk/schedule", post(bulk_schedule_posts_handler))

@@ -3,7 +3,7 @@
 # Script to generate self-signed SSL certificate for local development
 # This is required for Instagram OAuth which requires HTTPS
 
-set -e
+set -eu
 
 CERT_DIR="certs"
 CERT_FILE="$CERT_DIR/localhost.crt"
@@ -20,7 +20,7 @@ openssl req -x509 -newkey rsa:4096 -nodes \
     -out "$CERT_FILE" \
     -days 365 \
     -subj "/CN=localhost" \
-    -addext "subjectAltName=DNS:localhost,DNS:*.localhost,IP:127.0.0.1,IP:::1"
+    -addext "subjectAltName=DNS:localhost,DNS:*.localhost,DNS:*.soshbot.dev,DNS:soshbot.dev,IP:127.0.0.1,IP:::1"
 
 echo ""
 echo "✓ Certificate generated successfully!"

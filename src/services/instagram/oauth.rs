@@ -37,10 +37,12 @@ impl InstagramOAuthConfig {
                 4. Copy the 'Instagram App Secret' (this is different from your Facebook App Secret)"
             ))?;
         let mut redirect_uri = std::env::var("INSTAGRAM_REDIRECT_URI")
-            .map_err(|_| anyhow::anyhow!("INSTAGRAM_REDIRECT_URI environment variable not set"))?;
+            .map_err(|_| anyhow::anyhow!("INSTAGRAM_REDIRECT_URI environment variable not set"))?
+            .trim()
+            .to_string();
 
         // Validate redirect_uri is not empty
-        if redirect_uri.trim().is_empty() {
+        if redirect_uri.is_empty() {
             return Err(anyhow::anyhow!("INSTAGRAM_REDIRECT_URI is set but empty"));
         }
 
@@ -128,34 +130,26 @@ struct TokenResponse {
 }
 
 
-#[derive(Debug, Deserialize)]
-struct InstagramTokenData {
-    access_token: String,
-    user_id: String, // Instagram-scoped user ID
-    #[allow(dead_code)]
-    permissions: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct InstagramTokenResponse {
-    data: Vec<InstagramTokenData>,
-}
-
 /// Exchange OAuth code for access token using Instagram Business Login
 /// See: https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/business-login
+///
+/// If `redirect_uri_override` is provided, it is used instead of config.redirect_uri. This
+/// ensures we send exactly the URI the user was redirected to, matching Meta's expectation.
 pub async fn exchange_code_for_token(
     config: &InstagramOAuthConfig,
     code: &str,
+    redirect_uri_override: Option<&str>,
 ) -> Result<String> {
     let client = Client::new();
-    
+    let redirect_uri = redirect_uri_override.unwrap_or(&config.redirect_uri);
+
     // Step 1: Exchange code for short-lived access token
     // Instagram Business Login uses POST with form data
     let mut form = HashMap::new();
     form.insert("client_id", config.app_id.as_str());
     form.insert("client_secret", config.app_secret.as_str());
     form.insert("grant_type", "authorization_code");
-    form.insert("redirect_uri", config.redirect_uri.as_str());
+    form.insert("redirect_uri", redirect_uri);
     form.insert("code", code);
 
     let response = client
@@ -181,8 +175,8 @@ pub async fn exchange_code_for_token(
                         }
                         if error_msg.contains("Invalid redirect_uri") || error_msg.contains("redirect_uri") {
                             return Err(anyhow::anyhow!(
-                                "Invalid redirect URI. Please ensure:\n1. Your INSTAGRAM_REDIRECT_URI exactly matches what's in Meta App Dashboard\n2. Go to: Instagram > API setup with Instagram login > Set up Instagram business login > OAuth redirect URIs\n3. Current redirect URI: {}\n4. Make sure there are no trailing slashes or extra characters",
-                                config.redirect_uri
+                                "Invalid redirect URI. Please ensure:\n1. Your INSTAGRAM_REDIRECT_URI exactly matches what's in Meta App Dashboard\n2. Go to: Instagram > API setup with Instagram login > Set up Instagram business login > OAuth redirect URIs\n3. Current redirect URI sent: {}\n4. Make sure there are no trailing slashes or extra characters",
+                                redirect_uri
                             ));
                         }
                         return Err(anyhow::anyhow!("OAuth error: {}", error_msg));
@@ -194,11 +188,38 @@ pub async fn exchange_code_for_token(
         return Err(anyhow::anyhow!("Failed to connect your Instagram account. Error: {}", error_text));
     }
 
-    let token_response: InstagramTokenResponse = response.json().await?;
-    let token_data = token_response.data.first()
-        .ok_or_else(|| anyhow::anyhow!("No token data in response"))?;
-    let short_lived_token = token_data.access_token.clone();
-    let instagram_user_id = token_data.user_id.clone();
+    // Handle both response formats: { "data": [{ ... }] } or flat { "access_token": "...", "user_id": "..." }
+    let response_json: serde_json::Value = response.json().await?;
+    let (short_lived_token, instagram_user_id) = if let Some(data_array) = response_json.get("data").and_then(|v| v.as_array()) {
+        let token_data = data_array.first()
+            .ok_or_else(|| anyhow::anyhow!("No token data in response"))?;
+        let token = token_data.get("access_token")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("Missing access_token in response"))?
+            .to_string();
+        let user_id = token_data.get("user_id")
+            .and_then(|v| v.as_str().map(String::from).or_else(|| v.as_i64().map(|n| n.to_string())))
+            .ok_or_else(|| anyhow::anyhow!("Missing user_id in response"))?;
+        (token, user_id)
+    } else if let Some(token) = response_json.get("access_token").and_then(|v| v.as_str()) {
+        let user_id = response_json.get("user_id")
+            .map(|v| {
+                v.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        if user_id.is_empty() {
+            return Err(anyhow::anyhow!("Missing user_id in token response"));
+        }
+        (token.to_string(), user_id)
+    } else {
+        return Err(anyhow::anyhow!(
+            "Unexpected token response format. Expected 'data' array or flat access_token/user_id. Got: {}",
+            serde_json::to_string(&response_json).unwrap_or_else(|_| "invalid json".into())
+        ));
+    };
     
     info!("Obtained short-lived token for Instagram user ID: {}", instagram_user_id);
     

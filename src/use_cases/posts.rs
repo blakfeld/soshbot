@@ -41,6 +41,10 @@ fn parse_tags(tags_str: Option<&String>) -> Vec<String> {
 /// Parse schedule time from form data
 fn parse_schedule_time(schedule_type: &str, schedule_time_str: Option<&String>) -> Option<u64> {
     match (schedule_type, schedule_time_str) {
+        ("now", _) => {
+            // Publish Now - schedule for immediately so scheduler picks it up
+            Some(timestamp::now())
+        }
         ("later", Some(time_str)) => {
             // Parse datetime-local format (YYYY-MM-DDTHH:mm)
             if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(time_str, "%Y-%m-%dT%H:%M") {
@@ -54,7 +58,7 @@ fn parse_schedule_time(schedule_type: &str, schedule_time_str: Option<&String>) 
             // TODO: Calculate next queue time based on channel schedule configs
             Some(timestamp::now() + 3600)
         }
-        _ => None, // "now" or invalid
+        _ => None, // invalid
     }
 }
 
@@ -106,7 +110,14 @@ pub async fn create_post(
     
     // Parse schedule_time if provided
     let schedule_time = parse_schedule_time(&form.schedule_type, form.schedule_time.as_ref());
-    
+
+    // Scheduled posts must have at least one channel (scheduler won't pick up posts with no channels)
+    if schedule_time.is_some() && form.channels.is_empty() {
+        return Err(AppError::validation(
+            "Select at least one channel to publish to. Scheduled posts require a channel.",
+        ));
+    }
+
     // Build channel-specific data from form
     let channel_specific_data: Vec<(String, serde_json::Value)> = form.channels
         .iter()
@@ -116,7 +127,7 @@ pub async fn create_post(
                 .map(|data| (channel_id.clone(), data.clone()))
         })
         .collect();
-    
+
     // Determine post status based on action and schedule_time
     let post_status = determine_post_status(form.action.as_ref(), schedule_time, None);
     
@@ -168,7 +179,14 @@ pub async fn update_post(
     
     // Parse schedule_time if provided
     let schedule_time = parse_schedule_time(&form.schedule_type, form.schedule_time.as_ref());
-    
+
+    // Scheduled posts must have at least one channel (scheduler won't pick up posts with no channels)
+    if schedule_time.is_some() && form.channels.is_empty() {
+        return Err(AppError::validation(
+            "Select at least one channel to publish to. Scheduled posts require a channel.",
+        ));
+    }
+
     // Build channel-specific data from form
     let channel_specific_data: Vec<(String, serde_json::Value)> = form.channels
         .iter()
@@ -178,7 +196,7 @@ pub async fn update_post(
                 .map(|data| (channel_id.clone(), data.clone()))
         })
         .collect();
-    
+
     // Use new media_url if uploaded, otherwise keep existing
     let has_new_media = form.media_url.is_some();
     let media_url = if has_new_media {

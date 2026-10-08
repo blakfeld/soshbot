@@ -1,6 +1,7 @@
 use crate::services::instagram::types::{InstagramError, CreateContainerRequest, CreateContainerResponse, GetContainerStatusRequest, GetContainerStatusResponse, PublishRequest, PublishResponse};
 
-const INSTAGRAM_API_URL: &str = "https://graph.facebook.com/v18.0";
+// Instagram Login uses graph.instagram.com; graph.facebook.com is for Facebook Login (legacy)
+const INSTAGRAM_API_URL: &str = "https://graph.instagram.com/v21.0";
 
 
 pub struct InstagramClient {
@@ -56,7 +57,8 @@ impl InstagramClient {
     }
 
     pub async fn publish(&self, req: PublishRequest) -> Result<PublishResponse, InstagramError> {
-        let url = format!("{INSTAGRAM_API_URL}/media_publish");
+        // Must include ig-user-id so we publish as the user, not app-level
+        let url = format!("{}/{}/media_publish", INSTAGRAM_API_URL, self.user_ig_id);
         let auth_token = self.access_token.clone();
 
         let resp = self.client.post(&url)

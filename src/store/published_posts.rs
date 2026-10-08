@@ -42,6 +42,8 @@ pub struct PublishedPostStats {
 }
 
 /// Record a published post (success or failure)
+/// When status is "failed" and no_retry is true, the failure won't be retried by the scheduler.
+#[allow(clippy::too_many_arguments)]
 pub async fn record_published_post(
     pool: &AppPool,
     post_id: &str,
@@ -50,26 +52,32 @@ pub async fn record_published_post(
     ig_media_id: Option<&str>,
     status: &str,
     error_message: Option<&str>,
+    no_retry: bool,
 ) -> Result<PublishedPost, Error> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    
-    let id = format!("pub_{}_{}_{}", post_id, channel_id, now);
-    let published_at = now;
-    let created_at = now;
-    let updated_at = now;
-    
+        .unwrap();
+
+    let now_secs = now.as_secs();
+    let now_nanos = now.subsec_nanos();
+    let max_retries = 3;
+    let retry_count = if no_retry { max_retries } else { 0 };
+
+    // Include nanoseconds to avoid UNIQUE constraint collision when recording same failure multiple times per second
+    let id = format!("pub_{}_{}_{}_{:09}", post_id, channel_id, now_secs, now_nanos);
+    let published_at = now_secs;
+    let created_at = now_secs;
+    let updated_at = now_secs;
+
     let created_at_i64 = created_at as i64;
     let updated_at_i64 = updated_at as i64;
     let published_at_i64 = published_at as i64;
-    
+
     sqlx::query(
         r#"
         INSERT INTO published_posts 
         (id, post_id, channel_id, user_id, published_at, ig_media_id, status, error_message, retry_count, max_retries, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 3, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
     )
     .bind(&id)
@@ -80,11 +88,13 @@ pub async fn record_published_post(
     .bind(ig_media_id)
     .bind(status)
     .bind(error_message)
+    .bind(retry_count)
+    .bind(max_retries)
     .bind(created_at_i64)
     .bind(updated_at_i64)
     .execute(pool.inner())
     .await?;
-    
+
     Ok(PublishedPost {
         id,
         post_id: post_id.to_string(),
@@ -94,10 +104,10 @@ pub async fn record_published_post(
         ig_media_id: ig_media_id.map(|s| s.to_string()),
         status: status.to_string(),
         error_message: error_message.map(|s| s.to_string()),
-        retry_count: 0,
+        retry_count,
         last_retry_at: None,
         next_retry_at: None,
-        max_retries: 3,
+        max_retries,
         created_at,
         updated_at,
     })
@@ -452,6 +462,7 @@ mod tests {
             Some("ig_media_123"),
             "success",
             None,
+            false,
         ).await?;
 
         assert_eq!(result.post_id, "post_1");
@@ -481,6 +492,7 @@ mod tests {
             None,
             "failed",
             Some("Network error"),
+            false,
         ).await?;
 
         assert_eq!(result.status, "failed");
@@ -503,9 +515,9 @@ mod tests {
 
         let app_pool = AppPool::from_sqlite(pool.clone());
         
-        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
-        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "success", None).await?;
-        record_published_post(&app_pool, "post_3", "channel_2", user_id, None, "failed", Some("Error")).await?;
+        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None, false).await?;
+        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "success", None, false).await?;
+        record_published_post(&app_pool, "post_3", "channel_2", user_id, None, "failed", Some("Error"), false).await?;
 
         let result = list_published_posts(&app_pool, user_id, None, None, None).await?;
 
@@ -531,9 +543,9 @@ mod tests {
 
         let app_pool = AppPool::from_sqlite(pool.clone());
         
-        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
-        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "failed", Some("Error")).await?;
-        record_published_post(&app_pool, "post_3", "channel_2", user_id, None, "success", None).await?;
+        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None, false).await?;
+        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "failed", Some("Error"), false).await?;
+        record_published_post(&app_pool, "post_3", "channel_2", user_id, None, "success", None, false).await?;
 
         // Filter by status
         let filters = PublishedPostFilters {
@@ -568,7 +580,7 @@ mod tests {
         db_fixtures::create_test_post(&pool, "post_1", user_id, None, "Test post", vec![], None, "image", vec!["channel_1".to_string()], None).await?;
 
         let app_pool = AppPool::from_sqlite(pool.clone());
-        let published = record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
+        let published = record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None, false).await?;
 
         let result = get_published_post(&app_pool, &published.id, user_id).await?;
 
@@ -608,9 +620,9 @@ mod tests {
 
         let app_pool = AppPool::from_sqlite(pool.clone());
         
-        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None).await?;
-        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "success", None).await?;
-        record_published_post(&app_pool, "post_3", "channel_1", user_id, None, "failed", Some("Error")).await?;
+        record_published_post(&app_pool, "post_1", "channel_1", user_id, None, "success", None, false).await?;
+        record_published_post(&app_pool, "post_2", "channel_1", user_id, None, "success", None, false).await?;
+        record_published_post(&app_pool, "post_3", "channel_1", user_id, None, "failed", Some("Error"), false).await?;
 
         let stats = get_published_post_stats(&app_pool, user_id).await?;
 

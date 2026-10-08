@@ -94,9 +94,16 @@ pub fn normalize_path(path: &str) -> Result<String, StorageError> {
 
 /// Extract storage path from a URL or full path
 /// Handles both old format (/static/uploads/...) and new format (uploads/...)
+/// Note: get_url produces "/static/uploads/uploads/xxx" when path is "uploads/xxx"
+/// (url_prefix + "/" + path). We must strip "/static/uploads/" to get "uploads/xxx".
 pub fn extract_storage_path(url_or_path: &str) -> String {
-    // Remove common prefixes
-    let path = url_or_path
+    let path = url_or_path.trim();
+    // Strip the full URL prefix first - get_url uses "/static/uploads" + "/" + path
+    let path = path
+        .trim_start_matches("/static/uploads/")
+        .trim_start_matches("static/uploads/");
+    // Fallback for other formats
+    let path = path
         .trim_start_matches("/static/")
         .trim_start_matches("static/")
         .trim_start_matches('/');

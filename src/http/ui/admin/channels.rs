@@ -2,6 +2,7 @@ use axum::{
     extract::{Path, Form, Query},
     response::{Html, IntoResponse, Redirect},
 };
+use axum::http::HeaderMap;
 use askama::Template;
 use super::index::ChannelSidebar;
 use crate::store::{channels, posts};
@@ -466,10 +467,12 @@ pub async fn instagram_oauth_initiate(
     info!("Initiating Instagram OAuth with redirect_uri: {}", config.redirect_uri);
     info!("Using Instagram App ID: {}", config.app_id);
 
-    // Encode state as JSON and base64
+    // Encode state as JSON and base64 - include redirect_uri so we use the EXACT same
+    // string in the token exchange (Meta is strict about byte-for-byte match)
     let state_data = serde_json::json!({
         "user_id": context.user_id,
         "channel_name": params.channel_name,
+        "redirect_uri": config.redirect_uri,
     });
     let state_json = serde_json::to_string(&state_data)
         .map_err(|e| AppError::internal(&format!("Failed to encode state: {}", e)))?;
@@ -485,9 +488,25 @@ pub async fn instagram_oauth_initiate(
     Ok(Redirect::to(&auth_url))
 }
 
+/// Build redirect_uri from request headers - ensures we send exactly what
+/// Instagram used when redirecting, avoiding any config/environment mismatches.
+fn build_redirect_uri_from_headers(headers: &HeaderMap) -> String {
+    let host = headers
+        .get("host")
+        .and_then(|v: &axum::http::HeaderValue| v.to_str().ok())
+        .unwrap_or("localhost")
+        .to_string();
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v: &axum::http::HeaderValue| v.to_str().ok())
+        .unwrap_or("https");
+    format!("{}://{}/admin/channels/instagram/oauth/callback", scheme, host)
+}
+
 /// Handle Instagram OAuth callback
 pub async fn instagram_oauth_callback(
     context: HandlerContext,
+    headers: HeaderMap,
     Query(params): Query<OAuthCallback>,
 ) -> Result<impl IntoResponse, AppError> {
     // Check for OAuth errors
@@ -550,11 +569,19 @@ pub async fn instagram_oauth_callback(
         return Err(AppError::unauthorized());
     }
 
-    // Exchange code for access token
+    // Use redirect_uri from state - this is the EXACT string we put in the auth URL,
+    // guaranteeing byte-for-byte match (Meta rejects if they differ at all)
+    let redirect_uri = state_data["redirect_uri"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| build_redirect_uri_from_headers(&headers));
+    info!("Instagram callback: using redirect_uri from state: {}", redirect_uri);
+
     let config = InstagramOAuthConfig::from_env()
         .map_err(|e| AppError::internal(&format!("OAuth configuration error: {}", e)))?;
 
-    let access_token = exchange_code_for_token(&config, &code)
+    let access_token = exchange_code_for_token(&config, &code, Some(&redirect_uri))
         .await
         .map_err(|e| {
             let error_msg = e.to_string();

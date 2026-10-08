@@ -416,7 +416,8 @@ pub async fn post_new(
         .collect();
     
     let channel_info_json = serde_json::to_string(&channel_info)
-        .map_err(|e| AppError::internal(&format!("Failed to serialize channel info: {}", e)))?;
+        .map_err(|e| AppError::internal(&format!("Failed to serialize channel info: {}", e)))?
+        .replace("</", "<\\u002f"); // Prevent </script> break-out when embedded in HTML
 
     let template = PostNewTemplate {
         channels: vec![
@@ -563,8 +564,9 @@ pub async fn post_edit(
         .collect();
     
     let channel_info_json = serde_json::to_string(&channel_info)
-        .map_err(|e| AppError::internal(&format!("Failed to serialize channel info: {}", e)))?;
-    
+        .map_err(|e| AppError::internal(&format!("Failed to serialize channel info: {}", e)))?
+        .replace("</", "<\\u002f"); // Prevent </script> break-out when embedded in HTML
+
     let template = PostEditTemplate {
         channels: vec![
             ChannelSidebar {
@@ -614,28 +616,93 @@ pub async fn post_delete(
     Ok(Redirect::to("/admin/posts/manage"))
 }
 
+/// POST /admin/posts/{id}/publish - Publish Now button; schedules for immediate publishing
+pub async fn post_publish_now(
+    context: HandlerContext,
+    Path(post_id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    posts::schedule_post_now(&context.state.pool, &post_id, &context.user_id)
+        .await
+        .map_err(|e| AppError::validation(&format!("Failed to schedule post: {}", e)))?;
+
+    // Trigger immediate publish (don't wait for scheduler's 60-second interval)
+    if let Err(e) = crate::services::scheduler::process_due_posts(&context.state.pool).await {
+        tracing::error!(?e, "Failed to publish post immediately");
+        // Still redirect - post is scheduled, scheduler will retry
+    }
+
+    Ok(Redirect::to("/admin/posts/manage"))
+}
+
 // ============================================================================
 // Bulk Operations Handlers
 // ============================================================================
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+
+/// Deserialize post_ids from form data - handles both single value and array.
+/// When one post is selected, form sends "post_ids[]=id"; when multiple, "post_ids[]=id1&post_ids[]=id2".
+fn deserialize_post_ids<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    use serde::de::{self, Visitor};
+    use std::fmt;
+
+    struct PostIdsVisitor;
+
+    impl<'de> Visitor<'de> for PostIdsVisitor {
+        type Value = Vec<String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a string or sequence of strings")
+        }
+
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(vec![v.to_string()])
+        }
+
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(vec![v])
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: de::SeqAccess<'de>,
+        {
+            let mut vec = Vec::new();
+            while let Some(s) = seq.next_element::<String>()? {
+                vec.push(s);
+            }
+            Ok(vec)
+        }
+    }
+
+    deserializer.deserialize_any(PostIdsVisitor)
+}
 
 #[derive(Deserialize)]
 pub struct BulkDeleteForm {
-    #[serde(rename = "post_ids[]")]
+    #[serde(rename = "post_ids[]", deserialize_with = "deserialize_post_ids")]
     pub post_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
 pub struct BulkStatusUpdateForm {
-    #[serde(rename = "post_ids[]")]
+    #[serde(rename = "post_ids[]", deserialize_with = "deserialize_post_ids")]
     pub post_ids: Vec<String>,
     pub status: String,
 }
 
 #[derive(Deserialize)]
 pub struct BulkScheduleForm {
-    #[serde(rename = "post_ids[]")]
+    #[serde(rename = "post_ids[]", deserialize_with = "deserialize_post_ids")]
     pub post_ids: Vec<String>,
     pub schedule_time: String, // ISO format datetime (YYYY-MM-DDTHH:MM)
 }

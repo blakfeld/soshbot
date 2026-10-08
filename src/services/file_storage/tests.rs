@@ -172,10 +172,13 @@ mod storage_tests {
     
     #[tokio::test]
     async fn test_extract_storage_path() {
-        // Test old format
-        assert_eq!(extract_storage_path("/static/uploads/file.jpg"), "uploads/file.jpg");
+        // Current format: get_url produces "/static/uploads/" + path, so path "uploads/xxx" -> URL "/static/uploads/uploads/xxx"
+        assert_eq!(extract_storage_path("/static/uploads/uploads/1771326380345433000_cropped-image.jpg"), "uploads/1771326380345433000_cropped-image.jpg");
         
-        // Test new format
+        // Shorter path: "/static/uploads/file.jpg" with path "file.jpg"
+        assert_eq!(extract_storage_path("/static/uploads/file.jpg"), "file.jpg");
+        
+        // Raw storage path (passthrough)
         assert_eq!(extract_storage_path("uploads/file.jpg"), "uploads/file.jpg");
         
         // Test with leading slash
